@@ -8,8 +8,8 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, extname } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import YAML from 'yaml';
+import { cliPath } from './locate.mjs';
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
 const problem = (text) => ({ content: [{ type: 'text', text }], isError: true });
@@ -148,34 +148,38 @@ ${(c.copyright?.lines ?? []).map((l) => `  <span>${esc(l)}</span>`).join('\n')}
 // two implementations of a compliance score.
 // --------------------------------------------------------------------------
 
-function cliPath() {
-  try {
-    const req = createRequire(import.meta.url);
-    return req.resolve('@su-sws/sws-cli/bin/sws.mjs');
-  } catch {
-    // Workspace layout, when exports are not resolvable from here.
-    const guess = new URL('../../cli/bin/sws.mjs', import.meta.url).pathname;
-    return existsSync(guess) ? guess : null;
-  }
-}
-
 export function check(defaultRoot, { path, standards } = {}) {
+  // The CLI ships inside @su-sws/synthetic-web-team. See locate.mjs.
   const bin = cliPath();
-  if (!bin) return problem('Could not locate the sws CLI. Install @su-sws/sws-cli.');
+  if (!bin) return problem('Could not locate the sws CLI. Install @su-sws/synthetic-web-team next to this server.');
   const cwd = path ? path : defaultRoot;
   if (!existsSync(cwd)) return problem(`Path does not exist: ${cwd}`);
 
-  const args = ['doctor', '--format', 'json', '--no-publish', '--no-summary'];
+  // --no-history: a report a model asked for must not move the person's "since
+  // your last local run", and must not leave a file in a project that has not
+  // ignored it. With it, this tool writes nothing, which is what its read-only
+  // annotation promises.
+  const args = ['doctor', '--format', 'json', '--no-publish', '--no-summary', '--no-history'];
   if (standards) args.push('--standards', standards);
+
+  // `doctor`, not `check`: doctor always exits 0, so a compliance finding can
+  // never look like a tool failure to the model. The Node that runs this server
+  // runs the CLI too, so nothing depends on `node` being on PATH.
+  const run = (a) => execFileSync(process.execPath, [bin, ...a], {
+    cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
 
   let out;
   try {
-    // `doctor`, not `check`: doctor always exits 0, so a compliance finding can
-    // never look like a tool failure to the model.
-    out = execFileSync('node', [bin, ...args], {
-      cwd, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, NO_COLOR: '1' },
-    });
+    try { out = run(args); }
+    catch (err) {
+      // A CLI from before --no-history refuses the flag. This package depends
+      // on a release that has it, so that takes a mismatched install. A report
+      // that records itself still beats no report, so ask again without it.
+      if (!/Unknown option '--no-history'/.test(String(err.stderr ?? ''))) throw err;
+      out = run(args.filter((a) => a !== '--no-history'));
+    }
   } catch (err) {
     return problem(`sws could not run in ${cwd}: ${(err.stderr || err.message || '').toString().slice(0, 600)}`);
   }

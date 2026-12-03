@@ -17,13 +17,19 @@ server will not start, nothing else stops working.
 
 ## Tools
 
-| Tool | What it is for |
-|---|---|
-| `sws_get_standard` | Fetch a policy, pattern, recipe, or fragment. Accepts synonyms: `footer`, `wcag`, `sso`, `cookies`, `tokens`. Call with no topic to list everything |
-| `sws_footer_html` | Correct Stanford Global Footer markup, generated from the byte-exact contract |
-| `sws_check` | The advisory compliance report, structured, with a score out of 100 |
-| `sws_decanter_token` | Resolve a Decanter token from the CSS of the version actually installed |
-| `sws_scaffold` | Install the contract, standards and per-site record into a project. **Dry run by default.** Project scope only — the skills install once per machine, outside this tool |
+| Tool | What it is for | Writes |
+|---|---|---|
+| `sws_get_standard` | Fetch a policy, pattern, recipe, or fragment. Accepts synonyms: `footer`, `wcag`, `sso`, `cookies`, `tokens`. Call with no topic to list everything | Nothing |
+| `sws_footer_html` | Correct Stanford Global Footer markup, generated from the byte-exact contract | Nothing |
+| `sws_check` | The advisory compliance report, structured, with a score out of 100 | Nothing |
+| `sws_decanter_token` | Resolve a Decanter token from the CSS of the version actually installed | Nothing |
+| `sws_scaffold` | Install the contract, standards and per-site record into a project. **Dry run by default.** Project scope only — the skills install once per machine, outside this tool | The project install, only with `write: true` |
+
+Each tool carries MCP annotations that say the same thing, so a client can tell
+what is safe to run without asking. The four that write nothing are marked
+read-only. `sws_check` is one of them because it runs `sws doctor --no-history`,
+so a report a model asked for does not move your "since your last local run".
+`sws_scaffold` is marked as a tool that writes.
 
 Documents are also exposed as resources at `sws://standard/<path>`, for clients
 that support them. Tools are the portable surface; resources are the idiomatic
@@ -45,10 +51,24 @@ separate service. That is also why this project does not depend on
 
 ## Design notes
 
-**`sws_check` and `sws_scaffold` shell out** to `@su-sws/sws-cli` and
-`@su-sws/synthetic-web-team` rather than reimplementing them. One implementation
-means the MCP result and the terminal result can never disagree, which is the
-drift this project is organised against. The cost is a process spawn.
+**`sws_check` and `sws_scaffold` shell out** to the `sws` CLI and the wizard
+rather than reimplementing them. One implementation means the MCP result and
+the terminal result can never disagree, which is the drift this project is
+organised against. The cost is a process spawn.
+
+**Both ship inside `@su-sws/synthetic-web-team`**, which this package depends
+on, and that is the only name they are looked up by. `src/locate.mjs` finds the
+package, then reads its `bin` map for the two scripts. It works the same way in
+three places: this repository, a project that installed both packages, and the
+npx cache. `scripts/validate-packed.mjs` installs both tarballs into an empty
+project and calls every tool over stdio, because a lookup that only works in
+this repository passes every test that runs in this repository.
+
+**The standards are found the way the CLI finds them.** `--standards <dir>` if
+it was passed, then the project's `.sws/standards`, then its `standards/`, then
+the copy inside `@su-sws/synthetic-web-team`. So `sws_get_standard` and
+`sws_footer_html` quote the copy `sws_check` judged against. The choice is made
+once, when the server starts, for the directory in `--root`.
 
 **Nothing is written to stdout except protocol frames.** stdout *is* the
 transport; a stray `console.log` corrupts the stream and the client reports a

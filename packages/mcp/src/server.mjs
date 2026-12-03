@@ -31,27 +31,35 @@
 import { readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { createRequire } from 'node:module';
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { indexStandards, getStandard, footerHtml, check, decanterToken } from './tools.mjs';
 import { scaffold } from './scaffold.mjs';
+import { findStandards } from './locate.mjs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
-// Standards ship inside @su-sws/synthetic-web-team. Resolve that package, then fall back to the
-// repository layout so this works from a checkout with no install.
-const bundledStandards = (() => {
-  try {
-    const p = createRequire(import.meta.url).resolve('@su-sws/synthetic-web-team/package.json');
-    const c = join(dirname(p), 'standards');
-    if (existsSync(c)) return c;
-  } catch { /* not installed */ }
-  const dev = new URL('../../../standards', import.meta.url).pathname;
-  return existsSync(dev) ? dev : null;
-})();
+// What each tool does to the project, told to the client as annotations. A
+// client uses them to decide what it may run without asking, so they describe
+// what happens on disk, not what the tool is for.
+//
+// Nothing here reaches the network, so every tool is closed-world.
+//
+// Four tools only read. sws_check is one of them because it runs `sws doctor`
+// with --no-history: without that flag doctor records each run in the
+// project's .sws/score-history.json, and the tool could not claim this.
+const READS = { readOnlyHint: true, openWorldHint: false };
+// sws_scaffold with write=true rewrites the contract block and the vendored
+// standards. Running it twice leaves the same result as running it once.
+const WRITES = { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false };
 
-export function build({ root = process.cwd(), standards = bundledStandards } = {}) {
+/**
+ * `standards` is an explicit directory, or null to look the way the CLI does:
+ * the project's own copy when `root` has one, else the copy that ships in
+ * @su-sws/synthetic-web-team. See locate.mjs. It is decided once, here, so a
+ * project that vendors its standards while the server is running is served
+ * from its own copy after the next start.
+ */
+export function build({ root = process.cwd(), standards: explicit = null } = {}) {
+  const standards = findStandards(root, { explicit });
   const server = new McpServer(
     { name: 'sws', version: pkg.version },
     {
@@ -85,6 +93,7 @@ export function build({ root = process.cwd(), standards = bundledStandards } = {
       'Call with no topic to list every available topic. Accepts common synonyms such as ' +
       '"footer", "wcag", "sso", "cookies", "tokens".',
     inputSchema: { topic: z.string().optional().describe('Topic or path, e.g. "minweb", "accessibility", "footer", "astro-static". Omit to list all.') },
+    annotations: READS,
   }, async ({ topic }) => getStandard(index, topic));
 
   // Resources too, for clients that support them. Same content, addressed as
@@ -108,9 +117,15 @@ export function build({ root = process.cwd(), standards = bundledStandards } = {
       'altered, reordered, or added to. Use this instead of writing footer markup yourself — ' +
       'two of its ten URLs are commonly gotten wrong.',
     inputSchema: { unit: z.string().optional().describe('Unit name, only so the response can tell you where unit links actually belong. The Global Footer takes no unit content.') },
+    annotations: READS,
   }, async ({ unit }) => footerHtml(standards, { unit }));
 
   // ---- the advisory report ----------------------------------------------
+
+  // A directory this server was started with is passed on to the CLI, so the
+  // report is judged against the copy the other tools quote. With none, the CLI
+  // looks for itself, by the same rule.
+  const passedOn = explicit ? standards : undefined;
 
   server.registerTool('sws_check', {
     title: 'Run the Stanford compliance report',
@@ -120,12 +135,13 @@ export function build({ root = process.cwd(), standards = bundledStandards } = {
       'accessibility, SEO, MinWeb ownership, secrets, and the performance budget. ' +
       'Never fails: a check that cannot run reports "unknown" and withholds its points ' +
       'rather than passing. Build the site first, and run sws a11y and sws perf, for a ' +
-      'complete result.',
+      'complete result. Read-only: it writes nothing to the project.',
     inputSchema: {
       path: z.string().optional().describe('Project directory. Defaults to the server working directory.'),
       standards: z.string().optional().describe('Standards directory, if the project does not vendor one.'),
     },
-  }, async ({ path, standards: std }) => check(root, { path, standards: std }));
+    annotations: READS,
+  }, async ({ path, standards: std }) => check(root, { path, standards: std ?? passedOn }));
 
   // ---- Decanter tokens, read from the installed package ------------------
 
@@ -140,6 +156,7 @@ export function build({ root = process.cwd(), standards = bundledStandards } = {
       query: z.string().optional().describe('Token fragment or value, e.g. "cardinal", "fog", "#8C1515", "font-size".'),
       path: z.string().optional().describe('Project directory containing node_modules/decanter.'),
     },
+    annotations: READS,
   }, async ({ query, path }) => decanterToken(root, { query, path }));
 
   // ---- scaffolding, dry by default --------------------------------------
@@ -169,6 +186,7 @@ export function build({ root = process.cwd(), standards = bundledStandards } = {
         payments: z.boolean().optional(), regulated: z.boolean().optional(),
       }).optional().describe('Project facts. The four booleans derive the compliance tier. Ask the user for owner names and emails; never invent them.'),
     },
+    annotations: WRITES,
   }, async (args) => scaffold(root, args));
 
   return { server, index, contentRoot: standards };
