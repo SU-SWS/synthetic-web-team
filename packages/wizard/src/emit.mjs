@@ -74,10 +74,28 @@ const LEGACY_POINTER_COMMENT = `<!--
 // copies is the floor rather than a design flaw -- see docs/skill-paths.md.
 export const SKILL_TARGETS = ['.agents/skills', '.claude/skills'];
 
+// HOW EACH TOOL GETS ITS SKILLS, where that is not a copy written here.
+//
+// The one entry so far: `{ 'claude-code': 'plugin' }`. The same skills ship as
+// a Claude Code plugin, and with both in place Claude Code lists every skill
+// twice, from two update channels. Someone who chose the plugin says so with
+// `install --claude-plugin`, and from then on .claude/skills is not planned.
+// Null, the default, means a copy at every target, which is what every release
+// before this did and what everyone who never passes the flag still gets.
+//
+// .agents/skills is never dropped: it is what every other tool reads.
+export const CLAUDE_SKILLS = '.claude/skills';
+export const PLUGIN_DELIVERY = { 'claude-code': 'plugin' };
+const viaPlugin = (delivery) => delivery?.['claude-code'] === 'plugin';
+
+export function skillTargets(delivery = null) {
+  return SKILL_TARGETS.filter((t) => !(t === CLAUDE_SKILLS && viaPlugin(delivery)));
+}
+
 const skillNames = (source) => readdirSync(join(source, 'skills'))
   .filter((d) => existsSync(join(source, 'skills', d, 'SKILL.md')));
 
-export function plan({ root, source, editors, answers, tier, scope = 'project', layout = 'root' }) {
+export function plan({ root, source, editors, answers, tier, scope = 'project', layout = 'root', delivery = null }) {
   const files = [];
   const add = (path, contents, note, opts = {}) => files.push({ path, contents, note, ...opts });
 
@@ -90,7 +108,7 @@ export function plan({ root, source, editors, answers, tier, scope = 'project', 
   //
   // Nothing per-site is emitted here, because at this point there is no site.
   if (scope === 'user') {
-    for (const target of SKILL_TARGETS) {
+    for (const target of skillTargets(delivery)) {
       for (const name of skillNames(source)) {
         add(`${target}/${name}/SKILL.md`,
           readFileSync(join(source, 'skills', name, 'SKILL.md'), 'utf8'), null);
@@ -184,8 +202,12 @@ export function plan({ root, source, editors, answers, tier, scope = 'project', 
 // The server is a SECOND entry point, never a requirement: everything it
 // exposes is also a file in .sws/standards/ that the agent can read directly.
 // If the client cannot start it, nothing else stops working.
-const SERVER_NAME = 'sws';
-const SERVER = { command: 'npx', args: ['-y', '@su-sws/synthetic-web-team-mcp'] };
+//
+// Exported so a check can hold the Claude Code plugin's own `mcpServers` entry
+// to exactly this. Claude Code connects one server when a project's .mcp.json
+// and the plugin name the same command, and two when they drift apart.
+export const SERVER_NAME = 'sws';
+export const SERVER = { command: 'npx', args: ['-y', '@su-sws/synthetic-web-team-mcp'] };
 
 const MD_POINTER = ['<!-- BEGIN:sws-pointer -->', '<!-- END:sws-pointer -->'];
 const TOML_POINTER = ['# BEGIN:sws-pointer', '# END:sws-pointer'];
@@ -455,6 +477,14 @@ const ACKNOWLEDGED_TEMPLATE = `# Accepted risks.
  *   moved      A file an earlier version wrote somewhere else, `standards/` at
  *              the root, now under .sws/. Listed separately in the result.
  *
+ * And one at user scope only, when a tool's skills come from somewhere else:
+ *
+ *   retired    A copy this tool wrote into a skills directory it no longer
+ *              plans, because `delivery` says that tool gets its skills another
+ *              way. Deleted only when the record lists it and it still hashes
+ *              to what was written; an edited one stays, as a conflict. See
+ *              retire().
+ *
  * Comparison is by content, never mtime: re-running the same version must be
  * `unchanged` even though the source files have newer timestamps.
  *
@@ -462,7 +492,7 @@ const ACKNOWLEDGED_TEMPLATE = `# Accepted risks.
  * and writing the import through it would replace the contract with a line that
  * imports itself.
  */
-export function write(root, files, { force = false, version = null, scope = 'project', layout = 'root' } = {}) {
+export function write(root, files, { force = false, version = null, scope = 'project', layout = 'root', delivery = null } = {}) {
   const prev = readInstalled(root);
   let planned = new Set(files.map((f) => f.path));
 
@@ -581,9 +611,18 @@ export function write(root, files, { force = false, version = null, scope = 'pro
     results.push({ path: f.path, status, ...(reason ? { reason } : {}) });
   }
 
+  // Copies in a skills directory that is no longer planned. Before the orphans
+  // are counted: a retired file is gone, so it is not one, and a kept one is a
+  // conflict, which is the louder of the two reports.
+  const retiring = scope === 'user'
+    ? retire(root, prev, planned, delivery, { force })
+    : { retired: [], kept: [] };
+  const held = new Set(retiring.kept.map((k) => k.path));
+
   // A moved file's old path no longer exists, so it drops out of the record
   // here rather than reporting as an orphan.
-  const orphans = Object.keys(prev?.files ?? {}).filter((x) => !planned.has(x) && existsSync(join(root, x)));
+  const orphans = Object.keys(prev?.files ?? {})
+    .filter((x) => !planned.has(x) && !held.has(x) && existsSync(join(root, x)));
 
   // Keep orphans in the record while the file still exists, so they are reported
   // on EVERY run rather than once. A one-shot warning is easy to miss -- an agent
@@ -593,7 +632,12 @@ export function write(root, files, { force = false, version = null, scope = 'pro
   // when it has been seen once.
   for (const x of orphans) nextHashes[x] = prev.files[x];
 
-  writeInstalled(root, { version, files: nextHashes, scope, layout });
+  // A copy that was kept stays in the record under the hash of what we wrote,
+  // for the reason a conflict does: it is reported on every run, `--remove`
+  // still knows it was ours, and switching back still sees it as edited.
+  for (const x of held) nextHashes[x] = prev.files[x];
+
+  writeInstalled(root, { version, files: nextHashes, scope, layout, delivery });
 
   const count = (s) => results.filter((r) => r.status === s).length;
   return {
@@ -601,14 +645,77 @@ export function write(root, files, { force = false, version = null, scope = 'pro
     orphans,
     moved,
     deferred,
+    retired: retiring.retired,
+    kept: retiring.kept,
     previousVersion: prev?.version ?? null,
     created: count('created'),
     updated: count('updated'),
     unchanged: count('unchanged'),
     preserved: count('preserved'),
     merged: count('merged'),
-    conflicts: results.filter((r) => r.status === 'conflict').map((r) => r.path),
+    conflicts: [...results.filter((r) => r.status === 'conflict').map((r) => r.path), ...held],
   };
+}
+
+// What a run would retire, and what it would keep, for a dry run and for the
+// list shown before anything is written. Reads, never writes.
+export function plannedRetire(root, files, { delivery = null, force = false } = {}) {
+  return retire(root, readInstalled(root), new Set(files.map((f) => f.path)), delivery, { dryRun: true, force });
+}
+
+/**
+ * Take back the copies this tool wrote into a skills directory it no longer
+ * writes, because the tool that reads it gets its skills another way.
+ *
+ * The case: `install` put 31 skills in ~/.claude/skills, and the person then
+ * installed the Claude Code plugin, which carries the same 31. Leaving both
+ * means every skill is listed twice and the home copy wins a bare reference,
+ * so choosing the plugin has to be able to remove the copies. `--remove`
+ * cannot do it: it takes ~/.agents/skills too, which other tools still read.
+ *
+ * Driven by the install record only, the rule `remove()` and `migrate()`
+ * follow, and narrower than either:
+ *
+ *   - only a path the record lists, and only one of the exact shape a user
+ *     install writes, `<target>/<name>/SKILL.md`. A home skills directory
+ *     holds hundreds of other people's skills. None of them is in the record,
+ *     so none of them is ever looked at.
+ *   - only while it still hashes to what was written. An edited copy is
+ *     somebody's work: it stays, and is reported as a conflict on every run
+ *     until it is dealt with. `force` removes it, as it does for `--remove`.
+ *   - never a symbolic link, with or without `force`.
+ *   - a file already gone is simply dropped from the record.
+ *
+ * Emptied directories are pruned, so `.claude/skills/<name>/` goes with its
+ * SKILL.md and `.claude/skills/` itself survives while anything else is in it.
+ */
+function retire(root, prev, planned, delivery, { dryRun = false, force = false } = {}) {
+  const retired = [];
+  const kept = [];
+  const dropped = SKILL_TARGETS.filter((t) => !skillTargets(delivery).includes(t));
+  if (!dropped.length) return { retired, kept };
+
+  const ours = (rel) => dropped.some((t) => {
+    if (!rel.startsWith(`${t}/`)) return false;
+    const [name, file, ...more] = rel.slice(t.length + 1).split('/');
+    return file === 'SKILL.md' && !more.length && Boolean(name) && name !== '.' && name !== '..';
+  });
+
+  for (const [rel, recorded] of Object.entries(prev?.files ?? {})) {
+    if (planned.has(rel) || !ours(rel)) continue;
+    const p = join(root, rel);
+    const st = lstatSync(p, { throwIfNoEntry: false });
+    if (!st) continue;
+    if (st.isSymbolicLink()) { kept.push({ path: rel, reason: 'symlink' }); continue; }
+    if (!st.isFile() || (!force && hash(readFileSync(p, 'utf8')) !== recorded)) {
+      kept.push({ path: rel, reason: 'edited' });
+      continue;
+    }
+    if (!dryRun) rmSync(p);
+    retired.push(rel);
+  }
+  if (!dryRun) pruneEmpty(root, retired);
+  return { retired, kept };
 }
 
 // What a re-run would move, or why it would wait, for a dry run, which writes
@@ -1055,7 +1162,13 @@ export function readInstalled(root) {
   }
 }
 
-function writeInstalled(root, { version, files, scope = 'project', layout = 'root' }) {
+// The delivery choice the record holds, or null. Anything this version does not
+// recognise reads as null, the default, rather than as a choice nobody made.
+export function readDelivery(root) {
+  return viaPlugin(readInstalled(root)?.delivery) ? { ...PLUGIN_DELIVERY } : null;
+}
+
+function writeInstalled(root, { version, files, scope = 'project', layout = 'root', delivery = null }) {
   // The advice differs by scope, and getting it wrong matters: "commit this" is
   // right in a repository and nonsense in a home directory.
   const advice = scope === 'user'
@@ -1072,6 +1185,10 @@ function writeInstalled(root, { version, files, scope = 'project', layout = 'roo
     scope,
     // Only when it is not the default, so a root install's record is unchanged.
     ...(layout === 'contained' ? { layout } : {}),
+    // The same rule, at user scope: present only once someone has chosen the
+    // plugin, so a plain `install` afterwards keeps the choice instead of
+    // writing .claude/skills back.
+    ...(scope === 'user' && viaPlugin(delivery) ? { delivery: { ...PLUGIN_DELIVERY } } : {}),
     version,
     at: new Date().toISOString(),
     files,
@@ -1124,6 +1241,10 @@ export function remove(root, { dryRun = false, force = false } = {}) {
       writeInstalled(root, {
         version: prev.version ?? null,
         scope: prev.scope ?? 'project',
+        // Carried, so the files that stayed are still read under the choice
+        // they were kept under. With nothing kept the record goes, and the
+        // choice with it: an uninstall leaves no settings behind.
+        delivery: prev.delivery,
         files: Object.fromEntries(kept.map((k) => [k, prev.files[k]])),
       });
     } else if (existsSync(recordPath)) {

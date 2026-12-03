@@ -17,8 +17,11 @@
 
 import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { plan, STANDARDS_DIR, IMPORT, CONTRACT_BEGIN, CONTRACT_END } from '../packages/wizard/src/emit.mjs';
-import { EDITORS } from '../packages/wizard/src/detect.mjs';
+import {
+  plan, skillTargets, STANDARDS_DIR, IMPORT, CONTRACT_BEGIN, CONTRACT_END,
+  SKILL_TARGETS, PLUGIN_DELIVERY, SERVER_NAME, SERVER,
+} from '../packages/wizard/src/emit.mjs';
+import { EDITORS, CLAUDE_PLUGIN } from '../packages/wizard/src/detect.mjs';
 
 const SOURCE = 'skills';
 const TARGETS = ['.agents/skills', '.claude/skills'];
@@ -162,6 +165,104 @@ const cited = [...body.matchAll(/`\.sws\/(standards\/[^`<]+?)\/?`/g)].map((m) =>
 const missing = cited.filter((x) => !existsSync(x));
 if (missing.length) fail(`shipped contract cites paths that do not exist: ${missing.join(', ')}`);
 if (!bare.length && !missing.length) console.log(`OK     shipped contract  between markers, ${cited.length} .sws/standards/ paths, all resolve`);
+
+// ---- the Claude Code plugin as the delivery path for Claude Code -----------
+//
+// The same skills ship as a Claude Code plugin. Someone who chose it passes
+// `install --claude-plugin`, and the user-scope plan then leaves .claude/skills
+// out so Claude Code does not list every skill twice. Three things must hold,
+// and each is the first way this would go wrong:
+//   - the default plan is the one above, untouched: the choice is opt-in
+//   - .agents/skills is planned exactly as before, because every other tool
+//     still reads it
+//   - nothing about a project changes: a project holds no skills either way
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// Key order aside: a manifest entry someone reordered is still the same entry.
+const canon = (v) => (Array.isArray(v) ? `[${v.map(canon).join(',')}]`
+  : v !== null && typeof v === 'object' ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`
+    : JSON.stringify(v));
+
+if (!same(skillTargets(), TARGETS) || !same(skillTargets(null), TARGETS) || !same(SKILL_TARGETS, TARGETS)) {
+  fail(`with no delivery choice the skill targets are not ${TARGETS.join(' and ')}: ${skillTargets().join(', ')}`);
+}
+// A delivery value this version does not know is not a choice anybody made.
+for (const odd of [{}, { 'claude-code': 'skills' }, { 'claude-code': true }, { cursor: 'plugin' }, 'plugin', []]) {
+  if (!same(skillTargets(odd), TARGETS)) fail(`delivery ${JSON.stringify(odd)} dropped a target: ${skillTargets(odd).join(', ')}`);
+}
+if (!same(skillTargets(PLUGIN_DELIVERY), ['.agents/skills'])) {
+  fail(`with Claude Code on the plugin the targets should be .agents/skills alone: ${skillTargets(PLUGIN_DELIVERY).join(', ')}`);
+}
+
+const pluginFiles = plan({ ...args, scope: 'user', delivery: PLUGIN_DELIVERY });
+const viaPlugin = new Map(pluginFiles.map((f) => [f.path, f.contents]));
+const inClaude = [...viaPlugin.keys()].filter((x) => x.startsWith('.claude/'));
+if (inClaude.length) fail(`with Claude Code on the plugin, the plan still writes ${inClaude.length} file(s) under .claude/, e.g. ${inClaude[0]}`);
+const expectedAgents = names.map((n) => `.agents/skills/${n}/SKILL.md`);
+if (!same([...viaPlugin.keys()].sort(), expectedAgents)) {
+  fail(`with Claude Code on the plugin, the plan is not exactly the ${names.length} skills under .agents/skills (${viaPlugin.size} files)`);
+}
+const changed = expectedAgents.filter((x) => viaPlugin.get(x) !== emitted.get(x));
+if (changed.length) fail(`with Claude Code on the plugin, .agents/skills content changed: ${changed.join(', ')}`);
+if (!inClaude.length && !changed.length && viaPlugin.size === names.length) {
+  console.log(`OK     with Claude Code on the plugin  ${viaPlugin.size} skills under .agents/skills, none under .claude/`);
+}
+
+if (!same(plan({ ...args, scope: 'user' }).map((f) => [f.path, f.contents]), userFiles.map((f) => [f.path, f.contents]))
+  || userFiles.length !== names.length * TARGETS.length) {
+  fail('the default user-scope plan is no longer every skill at both targets');
+} else console.log(`OK     the default user-scope plan is unchanged  ${userFiles.length} files`);
+
+// The manifest stamps today's date, so two plans made either side of midnight
+// differ by that line and nothing else.
+const strip = (list) => list.map((f) => [f.path, f.contents.replace(/^created: .*$/m, 'created:')]);
+if (!same(strip(plan({ ...args, editors: EDITORS, scope: 'project', delivery: PLUGIN_DELIVERY })), strip(everyEditor))) {
+  fail('a project plan changes with the delivery choice, and a project holds no skills to choose between');
+} else console.log('OK     a project plan is the same whichever way Claude Code gets its skills');
+
+// ---- the MCP server: one definition, wherever it is written ----------------
+//
+// The plugin declares the sws MCP server too. Claude Code connects ONE server
+// when a project's .mcp.json and the plugin name the same command, and two,
+// under two sets of tool names, when they differ. So the exported constants,
+// what the wizard writes, and the plugin manifest must all be the same entry.
+const mcp = everyEditor.find((f) => f.path === '.mcp.json');
+let written = null;
+try { written = JSON.parse(mcp.contents).mcpServers; } catch { /* reported below */ }
+if (!written || !same(Object.keys(written), [SERVER_NAME]) || canon(written[SERVER_NAME]) !== canon(SERVER)) {
+  fail(`.mcp.json does not carry exactly the exported server entry: ${mcp?.contents}`);
+} else console.log(`OK     .mcp.json carries the exported server entry  ${SERVER_NAME}: ${SERVER.command} ${SERVER.args.join(' ')}`);
+
+const MANIFEST = join('.claude-plugin', 'plugin.json');
+const MARKETPLACE = join('.claude-plugin', 'marketplace.json');
+if (existsSync(MANIFEST) && existsSync(MARKETPLACE)) {
+  const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
+  const marketplace = JSON.parse(readFileSync(MARKETPLACE, 'utf8'));
+  if (canon(manifest.mcpServers?.[SERVER_NAME]) !== canon(SERVER)) {
+    fail(`${MANIFEST} mcpServers.${SERVER_NAME} is not the entry the wizard writes: ${JSON.stringify(manifest.mcpServers?.[SERVER_NAME])} vs ${JSON.stringify(SERVER)}`);
+  } else console.log(`OK     ${MANIFEST} declares the same server entry the wizard writes`);
+
+  // The id the detector looks for and the commands next[] recommends, against
+  // the manifests that decide what those really are.
+  const id = `${manifest.name}@${marketplace.name}`;
+  const problems = [];
+  if (manifest.name !== CLAUDE_PLUGIN.name) problems.push(`plugin name ${manifest.name} vs ${CLAUDE_PLUGIN.name}`);
+  if (marketplace.name !== CLAUDE_PLUGIN.marketplace) problems.push(`marketplace ${marketplace.name} vs ${CLAUDE_PLUGIN.marketplace}`);
+  if (id !== CLAUDE_PLUGIN.id) problems.push(`id ${id} vs ${CLAUDE_PLUGIN.id}`);
+  if (!marketplace.plugins?.some((x) => x.name === CLAUDE_PLUGIN.name)) problems.push(`marketplace does not list ${CLAUDE_PLUGIN.name}`);
+  if (!same(CLAUDE_PLUGIN.install, [
+    `claude plugin marketplace add ${CLAUDE_PLUGIN.repository}`,
+    `claude plugin install ${id}`,
+  ])) problems.push(`install commands do not name ${CLAUDE_PLUGIN.repository} and ${id}`);
+  if (!String(manifest.repository ?? '').endsWith(`/${CLAUDE_PLUGIN.repository}`)) {
+    problems.push(`manifest repository ${manifest.repository} is not ${CLAUDE_PLUGIN.repository}`);
+  }
+  if (problems.length) fail(`the wizard's idea of the Claude Code plugin disagrees with its manifests: ${problems.join('; ')}`);
+  else console.log(`OK     the wizard looks for ${id} and recommends installing it from ${CLAUDE_PLUGIN.repository}, as the manifests say`);
+} else {
+  // The npm package does not ship the plugin manifests, so there is nothing
+  // to compare against there. In this repository they are always present.
+  console.log(`SKIP   no ${MANIFEST} here, so the plugin's server entry and id were not compared`);
+}
 
 const emittedSkillFiles = [...emitted.keys()].filter((p) => /^\.(agents|claude)\/skills\/.+\/SKILL\.md$/.test(p)).length;
 console.log(`\n${names.length} skills in ${SOURCE}/, ${emittedSkillFiles} files emitted across ${TARGETS.length} paths at USER scope`);
