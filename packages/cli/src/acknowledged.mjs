@@ -98,11 +98,16 @@ function covers(entry, loc) {
   return true;
 }
 
+// Past its review date. One definition: the note in a finding's detail and the
+// list in the brief format both read it, so they cannot disagree about a date.
+export const isOverdue = (entry, now = new Date()) =>
+  Boolean(entry?.review_by) && new Date(entry.review_by) < now;
+
 function acceptedBy(entries, now) {
   const by = [...new Set(entries.map((a) => a.accepted_by ?? 'unknown'))].join(', ');
   const reasons = [...new Set(entries.map((a) => a.reason).filter(Boolean))];
   let note = `accepted by ${by}${reasons.length === 1 ? `: ${reasons[0]}` : ''}`;
-  const overdue = entries.map((a) => a.review_by).filter((d) => d && new Date(d) < now).sort();
+  const overdue = entries.filter((a) => isOverdue(a, now)).map((a) => a.review_by).sort();
   if (overdue.length) note += `  [review overdue since ${overdue[0]}]`;
   return note;
 }

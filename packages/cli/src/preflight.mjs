@@ -53,7 +53,7 @@ function probe(cmd) {
   }
 }
 
-function whichPackageManager(root) {
+export function whichPackageManager(root) {
   if (existsSync(join(root, 'yarn.lock'))) return 'yarn';
   if (existsSync(join(root, 'pnpm-lock.yaml'))) return 'pnpm';
   return 'npm';

@@ -8,7 +8,7 @@
 //   - A check that cannot run reports `unknown`, never `pass`.
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join, resolve, dirname, relative } from 'node:path';
+import { join, resolve, dirname, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import YAML from 'yaml';
@@ -17,12 +17,13 @@ import { runAxe, RESULTS_PATH as AXE_RESULTS_PATH } from '../src/axe.mjs';
 import { runPerf, RESULTS_PATH as PERF_RESULTS_PATH } from '../src/perf.mjs';
 import { runStates, RESULTS_PATH as STATE_RESULTS_PATH } from '../src/states.mjs';
 import {
-  score, renderTerminal, renderMarkdown, renderJson, group,
+  score, renderTerminal, renderMarkdown, renderJson, renderBrief, group,
   renderPrComment, renderIssueBody, renderHtml, renderBadge,
 } from '../src/report.mjs';
 import * as history from '../src/history.mjs';
 import * as gh from '../src/github.mjs';
-import { preflight, summarise } from '../src/preflight.mjs';
+import { preflight, summarise, whichPackageManager } from '../src/preflight.mjs';
+import { findCatalog, loadCatalog, search, findJson, findText } from '../src/prior-art.mjs';
 import { findStandards as locateStandards } from '../src/standards.mjs';
 import { loadAcknowledged, applyAcknowledgements, sha256 } from '../src/acknowledged.mjs';
 import { loadDivergences, applyDivergences } from '../src/divergences.mjs';
@@ -60,6 +61,9 @@ const { values: flags, positionals } = parseArgs({
     strict: { type: 'boolean', default: false },
     'no-summary': { type: 'boolean', default: false },
     'no-publish': { type: 'boolean', default: false },
+    'no-history': { type: 'boolean', default: false },
+    json: { type: 'boolean', default: false },
+    limit: { type: 'string' },
     'html': { type: 'string' },
     'badge': { type: 'string' },
     help: { type: 'boolean', short: 'h', default: false },
@@ -69,14 +73,20 @@ const { values: flags, positionals } = parseArgs({
 const cmd = positionals[0] ?? 'doctor';
 const root = resolve(process.cwd());
 
-// With --format json, stdout is exactly one JSON document. Every other line --
-// the trend, publish confirmations, warnings -- goes to stderr.
+// --json is shorthand for --format json, wherever --format json is understood.
+// An explicit --format wins.
+if (flags.json && flags.format === 'terminal') flags.format = 'json';
+
+// With --format json or --format brief, stdout is exactly one JSON document.
+// Every other line -- the trend, publish confirmations, warnings -- goes to
+// stderr.
 //
 // This was a real bug: the trend line was appended to stdout after the JSON, so
 // `sws doctor --format json | jq` failed, and the MCP server's sws_check tool
 // reported "output that is not JSON" while looking at valid JSON with a
 // sentence stuck to the end of it. Machine-readable means machine-readable.
-const note = (...a) => (flags.format === 'json' ? console.error(...a) : console.log(...a));
+const MACHINE = flags.format === 'json' || flags.format === 'brief';
+const note = (...a) => (MACHINE ? console.error(...a) : console.log(...a));
 
 const USAGE = `
   sws <command>
@@ -100,17 +110,38 @@ const USAGE = `
                     Print the sha256 of each value the secrets check matches in
                     a file, to narrow an acknowledgement to one false positive.
                     Local only: no report ever carries these hashes.
-  prior-art scan    Index Stanford projects on this machine. Never transmitted.
+  prior-art find <query>
+                    Search the curated catalog of existing SWS work for
+                    something like what you are about to build. Prints each
+                    match with its era, its rating (a cautionary entry is
+                    listed, and flagged), and what to use it for and not use it
+                    for. Reads standards/prior-art/ in this project, else the
+                    copy that ships with this CLI. Nothing found is an answer,
+                    and it says so, with exit 0. --json for one JSON document,
+                    --limit <n> for more than five results.
+  prior-art scan    Index Stanford projects on this machine. Not built yet.
   version
 
   --dist <dir>      Build output (default: auto-detect dist, _site, build, out)
   --standards <dir> Standards directory (default: auto-detect)
   --recipe <id>     Recipe id (default: from .sws/manifest.yml, else astro-static)
-  --format          terminal | json | markdown
+  --format          terminal | json | markdown | brief   (--json means json)
+                    brief is for an agent or a script that has to act on the
+                    report: one line of JSON, a few kilobytes at most, with the
+                    score, counts, the top failures (each with its fix and the
+                    standards file to read), why the rest could not be checked,
+                    manifest fields still holding placeholders, accepted risks
+                    past their review date, and next[], the ordered steps to
+                    take. Lists are cut to fit and dropped{} says by how much.
+                    doctor and check only. Exit codes are unchanged.
   --out <file>      Write the report to a file as well as stdout
   --strict          Treat every failure as blocking. Opt-in, off by default.
   --no-summary      Do not append to \$GITHUB_STEP_SUMMARY.
   --no-publish      Do not write the PR comment or the Site health issue.
+  --no-history      Do not record this run in .sws/score-history.json. For a
+                    run nobody asked for, such as a hook or a script: it leaves
+                    "since your last local run" meaning the last run a person
+                    made, and writes no file into the project.
   --html <file>     Also write a standalone HTML report.
   --badge <file>    Write a shields.io endpoint JSON for a README badge.
 
@@ -231,6 +262,49 @@ function loadAcceptance(standards, recipeId, seen = new Set()) {
   };
 }
 
+// --- facts for the brief format ---------------------------------------------
+//
+// What `--format brief` reports that is not a finding. Everything here is read
+// from disk, never asked of the network, and nothing is written.
+
+// Is this CLI reachable as `npx --no-install sws` from the project? npx looks
+// in node_modules/.bin of the project and of each directory above it, which is
+// how a workspace member finds a bin installed at the workspace root.
+function localCli(dir) {
+  for (let d = dir; ; d = dirname(d)) {
+    if (existsSync(join(d, 'node_modules', '.bin', 'sws'))) return true;
+    if (dirname(d) === d) return false;
+  }
+}
+
+function briefFacts({ standards, manifest, html, ack, now }) {
+  // A path the reader can open from the project root: relative when the
+  // standards are inside the project, absolute when they are the copy that
+  // ships with this CLI.
+  const rel = relative(root, standards);
+  const inside = !rel.startsWith('..') && !isAbsolute(rel);
+  const shown = (p) => (inside ? relative(root, p) || '.' : p).split('\\').join('/');
+  let pkg = null;
+  try { pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')); } catch { /* no package.json */ }
+  const declared = { ...(pkg?.dependencies ?? {}), ...(pkg?.devDependencies ?? {}) };
+
+  return {
+    tool: OWN_VERSION,
+    projectVersion: readInstalled(root)?.version ?? null,
+    standards: shown(standards),
+    standardPath: (file) => (existsSync(join(standards, file)) ? shown(join(standards, file)) : null),
+    manifestPresent: existsSync(join(root, '.sws', 'manifest.yml')),
+    manifest,
+    ackEntries: ack,
+    now,
+    builtPages: html.length,
+    buildScript: Boolean(pkg?.scripts?.build),
+    packageManager: whichPackageManager(root),
+    localCli: localCli(root),
+    declaresPackage: '@su-sws/synthetic-web-team' in declared,
+  };
+}
+
 // --- run --------------------------------------------------------------------
 
 async function run() {
@@ -345,7 +419,15 @@ async function run() {
   const blocking = findings.filter((f) => f.blocking && f.state === 'fail');
 
   const payload = { findings, sc, recipe: recipeId, blocking };
-  const render = { json: renderJson, markdown: renderMarkdown, terminal: renderTerminal };
+  const render = {
+    json: renderJson, markdown: renderMarkdown, terminal: renderTerminal,
+    // The brief format needs what the findings do not carry: the criteria they
+    // came from, and facts about the project. Gathered only when asked for.
+    brief: (p) => renderBrief({
+      ...p, command: cmd, criteria: byId,
+      facts: briefFacts({ standards, manifest, html, ack, now }),
+    }),
+  };
   const text = (render[flags.format] ?? renderTerminal)(payload);
   console.log(text);
 
@@ -383,8 +465,13 @@ async function run() {
 
   // Local delta. Recorded for both commands, shown only by doctor: in CI the
   // shared trend is the meaningful one and two numbers would confuse.
+  //
+  // --no-history reads the history and does not add to it. A run nobody asked
+  // for (a hook at session start, a script in a loop) would otherwise move the
+  // "since your last local run" baseline out from under the person, and create
+  // a file in a project that has not ignored it.
   const localBefore = history.readLocal(root);
-  history.appendLocal(root, entry);
+  if (!flags['no-history']) history.appendLocal(root, entry);
   if (cmd === 'doctor') {
     const t = history.trend(sc.value, localBefore);
     if (t) {
@@ -750,6 +837,70 @@ function runDigest() {
   return 0;
 }
 
+// --- prior art --------------------------------------------------------------
+// `find` searches the curated catalog: see src/prior-art.mjs for what a match
+// does and does not mean. The catalog is located the way the standards are, in
+// the project first and then beside this CLI, with one difference: a project
+// whose own standards carry no prior-art directory falls through to the bundled
+// copy rather than reporting nothing.
+
+function runPriorArt() {
+  const sub = positionals[1];
+
+  if (sub === 'scan') {
+    console.log('prior-art scan is not implemented yet. It will index Stanford');
+    console.log('projects on this machine (metadata only) to .sws/prior-art.local.yml,');
+    console.log('which is gitignored and never transmitted.');
+    console.log('');
+    console.log('To search the curated catalog:  sws prior-art find "<what you are building>"');
+    return 0;
+  }
+
+  const usage = 'Usage: sws prior-art find "<what you are building>" [--json] [--limit <n>]';
+  if (!sub) { console.log(usage); return 0; }
+  if (sub !== 'find') { console.error(usage); return 2; }
+
+  const query = positionals.slice(2).join(' ').trim();
+  if (!query) { console.error(usage); return 2; }
+
+  const bundled = resolve(HERE, '..', '..', '..', 'standards');
+  const dir = findCatalog(flags.standards
+    ? [resolve(flags.standards)]
+    : [join(root, '.sws', 'standards'), join(root, 'standards'), bundled]);
+  if (!dir) {
+    console.error('Could not find the prior-art catalog: looked in .sws/standards/prior-art/, '
+      + 'standards/prior-art/, and beside this CLI. Pass --standards <dir>.');
+    return 2;
+  }
+
+  const limit = Number.parseInt(flags.limit ?? '5', 10);
+  if (!Number.isInteger(limit) || limit < 1) {
+    console.error('--limit takes a whole number, 1 or more.');
+    return 2;
+  }
+
+  let catalog;
+  try { catalog = loadCatalog(dir); }
+  catch (err) {
+    console.error(`Could not read the prior-art catalog in ${dir}: ${err.message}`);
+    return 2;
+  }
+  const { entries, sources } = catalog;
+  const { terms, results, total } = search(entries, query, { limit });
+  if (!terms.length) {
+    console.error(`Nothing to search for in "${query}": every word is too common to tell one entry from another.`);
+    console.error('Name the thing: sws prior-art find "event listing", "faceted search", "giving form".');
+    return 2;
+  }
+
+  // Shown relative to the project when the catalog is inside it.
+  const rel = relative(root, dir);
+  const shownDir = (!rel.startsWith('..') && !isAbsolute(rel) ? rel : dir).split('\\').join('/');
+  const out = { query, dir: shownDir, sources, entries, terms, results, total };
+  console.log(flags.format === 'json' ? findJson(out) : findText(out));
+  return 0;
+}
+
 // --- dispatch ---------------------------------------------------------------
 
 switch (cmd) {
@@ -770,10 +921,7 @@ switch (cmd) {
     process.exit(runDigest());
     break;
   case 'prior-art':
-    console.log('prior-art scan is not implemented yet. It will index Stanford');
-    console.log('projects on this machine (metadata only) to .sws/prior-art.local.yml,');
-    console.log('which is gitignored and never transmitted.');
-    process.exit(0);
+    process.exit(runPriorArt());
     break;
   case 'version':
     if (!OWN_VERSION) {
