@@ -40,7 +40,7 @@ Four commitments shape every decision below, and they share one instinct: own th
 | Decision | Choice | Consequence |
 |---|---|---|
 | Distribution | Convention only, wizard emits native files once | No compiler dependency, no drift CI, fully hand-editable |
-| Role scope v1 | 8 roles built, 11 honest stubs, 5 disciplines absorbed | Full roster visible, no false depth |
+| Role scope v1 | 8 roles built, 11 honest stubs, 5 disciplines absorbed. All 19 built as of 2026-12-03 | Full roster visible, no false depth |
 | Wizard | `npx` CLI as the engine, optional MCP server as a second entry point | Works from any terminal and from inside any agent |
 | Deliverable shape | **Recipes, not starter packages.** No vendored application code | Nothing to keep updated, users get current versions, swaps are first-class |
 | Recipes v1 | Astro and Next.js, both | Covers static-first and React-oriented SWS work |
@@ -443,6 +443,8 @@ Named explicitly so nobody thinks they were forgotten. Each requested discipline
 
 ### Stubs in v1 (11)
 
+**Update, 2026-12-03: all 11 are now full roles.** Each was written from the facts its stub already held plus `standards/`, keeps the package scope in `standards/scope.md`, and invents no office, door, or package. The section below is kept as the record of the v1 position.
+
 Each stub is one page and does three things honestly: states what the role covers, links the governing Stanford policy or standard, and says "not yet implemented, here is the roadmap phase." A stub that pretends to be a role is worse than no role.
 
 `role-user-researcher` · `role-security-operations` · `role-infrastructure-architect` · `role-software-architect` · `role-staff-technical-architect` · `role-backend-developer` · `role-fullstack-developer` · `role-compliance-officer` · `role-identity-engineer` (SSO, authn, authz) · `role-api-architect` · `role-qa-engineer`
@@ -816,7 +818,7 @@ Three to five real pilot projects with SWS members and one or two campus units. 
 *Exit: five projects using it, and a feedback loop that is actually running.*
 
 **v2 and beyond (Feb 2027 onward)**
-Drupal and Acquia recipe, which is where `decanter/minimal` genuinely belongs since Drupal themes already own base element styling. Stanford Sites and `stanford_basic` alignment. The remaining 11 roles, prioritized by pilot demand. The identity tier (SAML, OIDC, Duo, workgroups). `html-static` recipe for non-developer units on the full `decanter` entry point (stubbed 30 September 2026, see section 13a). Defer to `decanter-mcp` once it supports v8. Coveo where enterprise search is warranted.
+Drupal and Acquia recipe, which is where `decanter/minimal` genuinely belongs since Drupal themes already own base element styling. Stanford Sites and `stanford_basic` alignment. The remaining 11 roles, prioritized by pilot demand (written 2026-12-03; pilot feedback still to come). The identity tier (SAML, OIDC, Duo, workgroups). `html-static` recipe for non-developer units on the full `decanter` entry point (stubbed 30 September 2026, see section 13a). Defer to `decanter-mcp` once it supports v8. Coveo where enterprise search is warranted.
 
 ---
 
