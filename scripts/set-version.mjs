@@ -18,12 +18,19 @@
 // but leaving them at 0.1.0 forever makes every future reader wonder whether
 // the drift is meaningful.
 //
+// The Claude Code plugin manifest is moved too, and that one matters. Claude
+// Code takes a plugin's version from plugin.json first, and keeps everyone on
+// the copy they have until that string changes, however many releases land.
+// So the plugin version is the package version, and a release that forgot it
+// would ship to npm and to nobody using the plugin. Only the "version" value
+// is rewritten, in place, so the hand formatting of the rest survives.
+//
 // Usage:
 //   node scripts/set-version.mjs patch|minor|major
 //   node scripts/set-version.mjs --set 1.2.3
 //   node scripts/set-version.mjs patch --dry-run
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,6 +41,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT_PKG = 'package.json';
 const PUBLISHED = [ROOT_PKG, 'packages/mcp/package.json'];
 const PRIVATE = ['packages/cli/package.json', 'packages/wizard/package.json'];
+const PLUGIN_MANIFEST = '.claude-plugin/plugin.json';
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -98,6 +106,25 @@ for (const rel of [...PUBLISHED, ...PRIVATE]) {
 
   changes.push(`${rel}: ${before} → ${version}${depNote}`);
   if (!dryRun) writeFileSync(join(ROOT, rel), `${JSON.stringify(pkg, null, 2)}\n`);
+}
+
+// The plugin manifest. Not a package, so no dependency ranges, and it is not
+// rewritten through JSON.stringify: its compact one-line entries are kept, and
+// the result is parsed back to prove only the version changed.
+if (existsSync(join(ROOT, PLUGIN_MANIFEST))) {
+  const raw = readFileSync(join(ROOT, PLUGIN_MANIFEST), 'utf8');
+  const manifest = JSON.parse(raw);
+  const before = manifest.version;
+  const VERSION_LINE = /^(\s*"version"\s*:\s*)"[^"]*"/m;
+  let out = VERSION_LINE.test(raw) ? raw.replace(VERSION_LINE, `$1${JSON.stringify(version)}`) : null;
+  const expected = JSON.stringify({ ...manifest, version });
+  let parsed = null;
+  try { parsed = out && JSON.parse(out); } catch { /* fall back below */ }
+  // A version nested deeper than the top level, or none at all: write it the
+  // plain way rather than guess.
+  if (!parsed || JSON.stringify(parsed) !== expected) out = `${JSON.stringify({ ...manifest, version }, null, 2)}\n`;
+  changes.push(`${PLUGIN_MANIFEST}: ${before ?? '(none)'} → ${version}`);
+  if (!dryRun) writeFileSync(join(ROOT, PLUGIN_MANIFEST), out);
 }
 
 console.log(`  ${current} → ${version}${dryRun ? '  (dry run, nothing written)' : ''}`);

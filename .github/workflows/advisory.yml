@@ -165,6 +165,14 @@ jobs:
       - name: prior-art find searches the shipped catalog
         run: node scripts/validate-prior-art.mjs
 
+      # `claude plugin validate` passes an agent the manifest does not load, a
+      # hook that blocks or holds the session, a plugin version a release did
+      # not move, and policy copied into an adapter file. This asserts each of
+      # those and runs the hook scripts the way Claude Code does. It needs no
+      # claude binary, and skips that part where there is none, as here.
+      - name: The Claude Code plugin is wiring, not knowledge
+        run: node scripts/validate-plugin.mjs
+
       # Packing is the only way to learn that a `files` list is wrong or that
       # @su-sws/standards' prepack stopped staging content -- and both fail
       # silently right up until someone publishes. So pack for real, then assert

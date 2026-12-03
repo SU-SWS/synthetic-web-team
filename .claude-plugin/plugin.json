@@ -1,0 +1,22 @@
+{
+  "name": "sws",
+  "version": "0.2.7",
+  "description": "Stanford Web Services for Claude Code: the SWS skills, read-only reviewers, entry points for starting, retrofitting, reviewing, fixing and shipping a Stanford site, and advisory checks that never block.",
+  "author": { "name": "Stanford Web Services" },
+  "homepage": "https://su-sws.github.io/synthetic-web-team/",
+  "repository": "https://github.com/SU-SWS/synthetic-web-team",
+  "license": "GPL-3.0-or-later",
+  "skills": ["./adapters/claude/skills"],
+  "agents": [
+    "./adapters/claude/agents/accessibility-reviewer.md",
+    "./adapters/claude/agents/brand-reviewer.md",
+    "./adapters/claude/agents/compliance-reviewer.md",
+    "./adapters/claude/agents/discoverability-reviewer.md",
+    "./adapters/claude/agents/security-reviewer.md"
+  ],
+  "hooks": "./adapters/claude/hooks/hooks.json",
+  "mcpServers": {
+    "sws": { "command": "npx", "args": ["-y", "@su-sws/synthetic-web-team-mcp"] }
+  },
+  "experimental": { "evals": "adapters/claude/evals" }
+}
