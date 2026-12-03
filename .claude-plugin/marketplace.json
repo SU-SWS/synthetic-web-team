@@ -1,5 +1,5 @@
 {
-  "name": "web-team",
+  "name": "su-sws",
   "description": "Stanford Web Services plugins for Claude Code.",
   "owner": { "name": "Stanford Web Services" },
   "plugins": [

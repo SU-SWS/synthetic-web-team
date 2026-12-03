@@ -122,7 +122,7 @@ Or from a terminal:
 
 ```bash
 claude plugin marketplace add SU-SWS/synthetic-web-team
-claude plugin install sws@web-team
+claude plugin install sws@su-sws
 ```
 
 It is optional and Claude Code only. Cursor, Codex, Copilot and the rest keep
@@ -190,8 +190,8 @@ where they apply. The installer reports them and never runs them.
   `/sws:ship` asks before each outward step: creating a repository, pushing,
   connecting a host, DNS.
 
-Updates come through Claude Code: `claude plugin update sws@web-team`, then
-restart. `claude plugin uninstall sws@web-team` removes it.
+Updates come through Claude Code: `claude plugin update sws@su-sws`, then
+restart. `claude plugin uninstall sws@su-sws` removes it.
 
 ### Or drive the installer yourself
 

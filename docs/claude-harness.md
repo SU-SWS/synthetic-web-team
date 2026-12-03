@@ -1,7 +1,7 @@
 # The Claude Code adapter
 
 This repository is also a Claude Code plugin, named `sws`, served from a
-marketplace named `web-team`. The plugin is a thin native adapter over the
+marketplace named `su-sws`. The plugin is a thin native adapter over the
 portable core: the 31 skills in `skills/`, the contract in `AGENTS.md`,
 `standards/`, the `sws` CLI, the MCP server and the installer. People who never
 install it lose nothing. People who do get entry points, reviewers and advisory
@@ -15,7 +15,7 @@ this one.
 
 ```
 .claude-plugin/plugin.json        name "sws"; lists the adapter's skills, agents, hooks, MCP server, evals
-.claude-plugin/marketplace.json   name "web-team"; one entry, source "./"
+.claude-plugin/marketplace.json   name "su-sws"; one entry, source "./"
 skills/                           the 31 portable skills, unchanged, read in place
 adapters/claude/
   skills/<name>/SKILL.md          entry points: new-site, retrofit, review, fix, ship

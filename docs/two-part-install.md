@@ -404,7 +404,7 @@ What did not change:
 - **No skills compiler.** The plugin reads the same files; nothing is
   generated or translated.
 - **Uninstalling is still per path.** `install --remove` removes what the record
-  lists, and the plugin has its own exit, `claude plugin uninstall sws@web-team`.
+  lists, and the plugin has its own exit, `claude plugin uninstall sws@su-sws`.
 
 ## Acceptance criteria
 
