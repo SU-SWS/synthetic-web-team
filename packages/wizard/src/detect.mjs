@@ -105,12 +105,12 @@ export function detect(root = process.cwd()) {
 // Claude Code setup, which is theirs to change.
 export const CLAUDE_PLUGIN = {
   name: 'sws',
-  marketplace: 'su-sws',
-  id: 'sws@su-sws',
+  marketplace: 'web-team',
+  id: 'sws@web-team',
   repository: 'SU-SWS/synthetic-web-team',
   install: [
     'claude plugin marketplace add SU-SWS/synthetic-web-team',
-    'claude plugin install sws@su-sws',
+    'claude plugin install sws@web-team',
   ],
 };
 

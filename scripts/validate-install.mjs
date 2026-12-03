@@ -622,7 +622,7 @@ const NAMES = readdirSync(join(SOURCE, 'skills')).filter((d) => existsSync(join(
 const SKILL = (name) => readFileSync(join(SOURCE, 'skills', name, 'SKILL.md'), 'utf8');
 const FOREIGN = '---\nname: their-skill\ndescription: Somebody else\'s skill, in the same directory.\n---\n\nNot ours.\n';
 const PLUGIN_KINDS = ['optional-plugin', 'install-plugin', 'enable-plugin', 'retire-duplicate-skills', 'check-plugin'];
-const INSTALL_COMMANDS = 'claude plugin marketplace add SU-SWS/synthetic-web-team && claude plugin install sws@su-sws';
+const INSTALL_COMMANDS = 'claude plugin marketplace add SU-SWS/synthetic-web-team && claude plugin install sws@web-team';
 
 const shim = fresh();
 const shimLog = join(shim, 'claude-was-run.log');
@@ -664,7 +664,7 @@ function fakeHome({ claude = true } = {}) {
 
 // Claude Code's plugin registry, in the shape 2.1.x writes it.
 const entry = (scope = 'user') => ({
-  scope, installPath: '/nowhere/plugins/cache/su-sws/sws/9.9.9', version: '9.9.9',
+  scope, installPath: '/nowhere/plugins/cache/web-team/sws/9.9.9', version: '9.9.9',
   installedAt: '2026-01-01T00:00:00.000Z', lastUpdated: '2026-01-01T00:00:00.000Z',
 });
 function registry(configDir, plugins, { enabled } = {}) {
@@ -722,7 +722,7 @@ scenario('the detector: true, false, and unknown rather than a guess');
   const y = at(yes);
   check(y.detected === true && y.version === '9.9.9' && y.scope === 'user' && y.enabled === true,
     `listed at user scope: true, with its version and scope (${JSON.stringify(y)})`);
-  check(y.id === 'sws@su-sws' && y.registry === join(yes, '.claude', 'plugins', 'installed_plugins.json'),
+  check(y.id === 'sws@web-team' && y.registry === join(yes, '.claude', 'plugins', 'installed_plugins.json'),
     'it says which plugin it looked for and which file it read');
 
   const off = fresh();
@@ -813,7 +813,7 @@ scenario('install with no flag and no plugin: what it has always done');
   check(opt.command === INSTALL_COMMANDS && /Optional, never required/.test(opt.why),
     'the plugin step is the install commands, as data, and says it is optional');
   check(first.json.next[1].command.startsWith('claude mcp add --scope user sws'), 'the MCP step is unchanged');
-  check(/Optional Claude Code plugin/.test(first.prose) && first.prose.includes('claude plugin install sws@su-sws'),
+  check(/Optional Claude Code plugin/.test(first.prose) && first.prose.includes('claude plugin install sws@web-team'),
     'and the prose says the same thing');
 
   const second = install(home);

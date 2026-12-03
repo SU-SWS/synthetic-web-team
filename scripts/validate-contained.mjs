@@ -169,7 +169,7 @@ function fakeHome(registry) {
   const home = mkdtempSync(join(TMP, 'sws-home-'));
   scratch.push(home);
   mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
-  writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ enabledPlugins: { 'sws@su-sws': true } })}\n`);
+  writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ enabledPlugins: { 'sws@web-team': true } })}\n`);
   if (registry !== undefined) writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), registry);
   return home;
 }
@@ -195,7 +195,7 @@ function tree(dir) {
   })(dir);
   return out;
 }
-const LISTED = JSON.stringify({ version: 2, plugins: { 'sws@su-sws': [{ scope: 'user', version: '9.9.9' }] } });
+const LISTED = JSON.stringify({ version: 2, plugins: { 'sws@web-team': [{ scope: 'user', version: '9.9.9' }] } });
 const STATES = {
   'the plugin not installed': [undefined, false],
   'the plugin installed': [LISTED, true],

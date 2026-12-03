@@ -124,7 +124,7 @@ const HELP = `
   Claude Code installs it, never this tool:
 
     claude plugin marketplace add SU-SWS/synthetic-web-team
-    claude plugin install sws@su-sws
+    claude plugin install sws@web-team
 
   With the plugin and ~/.claude/skills both in place Claude Code lists every
   skill twice, so pick one. 'install --claude-plugin' leaves Claude Code to the
