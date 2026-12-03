@@ -1,6 +1,6 @@
 {
   "name": "sws",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "Stanford Web Services for Claude Code: the SWS skills, read-only reviewers, entry points for starting, retrofitting, reviewing, fixing and shipping a Stanford site, and advisory checks that never block.",
   "author": { "name": "Stanford Web Services" },
   "homepage": "https://su-sws.github.io/synthetic-web-team/",
