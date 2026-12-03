@@ -3,6 +3,11 @@
 Short answer: **no single path is read by every editor, and we deliberately have
 no compiler.** Two copies is the floor, not a design flaw.
 
+*Later, 2 December 2026.* Claude Code has a second delivery path: the optional
+`sws` plugin, which reads `skills/` in place from Claude Code's own copy of this
+repository. That is not a third copy kept here and not a translation; the files
+are the same ones. See [`claude-harness.md`](claude-harness.md).
+
 ## Who reads what
 
 | Path | Read by |
@@ -76,6 +81,17 @@ overwritten.
 two things possible: telling an edit from an old version, and uninstalling with
 `install --remove` without touching the other 584 skills someone may have in there.
 
+**With the Claude Code plugin** there is a third place Claude Code loads the same
+skills from: the plugin cache, under `sws:` names. Beside `~/.claude/skills/` that
+lists every skill twice, and a bare name such as `sws-onboard` resolves to the
+home-directory copy first. `install --claude-plugin` resolves it: Claude Code
+takes its skills from the plugin, the copies `install` wrote to
+`~/.claude/skills/` are removed (an edited one is kept and reported), and
+`~/.agents/skills/` is written as always. The choice is recorded in
+`~/.sws/installed.json`. Whether VS Code Copilot or Cline read
+`~/.claude/skills/` at user level is still not established, so the result of
+`--claude-plugin` says so in a note rather than guessing.
+
 ### In a consumer project
 
 **No skills at all.** They are identical in every repository, so copying them
@@ -121,7 +137,7 @@ already scoped to the machine rather than the site. Deferred until the per-tool
 table above is finished, because if nothing reads `~/.agents/skills` then there
 is only one copy and nothing to compare.
 
-## Three checks, three different subjects
+## Four checks, four different subjects
 
 Easy to conflate, so worth naming. They do not overlap:
 
@@ -130,6 +146,7 @@ Easy to conflate, so worth naming. They do not overlap:
 | `sync-skills.mjs --check` | locally, via `npm run check` | the two **local** copies in this repo agree with `skills/`. Both are gitignored, so an absent copy is reported and skipped, not failed |
 | `validate-emit.mjs` | CI, and `npm run validate` | the **wizard** puts every skill in `skills/` into both user-scope paths, byte-identical, with the paths agreeing — and that the two scopes stay disjoint, so no skill leaks back into a project |
 | the install record | on every `install` run | a skill someone edited by hand is reported rather than overwritten |
+| `validate-plugin.mjs` | CI, and `npm run validate` | the **Claude Code adapter** points at `skills/` and `standards/` rather than restating them, and leaves `skills/` in its portable shape |
 
 CI runs `validate-emit.mjs` rather than the stale check, because the stale check
 has no subject in a fresh checkout: the copies it compares are gitignored and
@@ -145,4 +162,5 @@ wrong in the generous direction, since the cost is 30 unread Markdown files.
 
 A deleted directory comes back on the next `install` run, which will report it as
 `created`. If that is not what you want, `install --remove` is the supported way
-out.
+out. The one exception is `~/.claude/skills/` after `install --claude-plugin`,
+which stays unwritten until `install --no-claude-plugin`.

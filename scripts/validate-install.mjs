@@ -17,14 +17,14 @@
 
 import {
   mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync,
-  symlinkSync, lstatSync, rmSync,
+  symlinkSync, lstatSync, rmSync, readlinkSync, chmodSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, relative, delimiter } from 'node:path';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { plan, write, contract, STANDARDS_DIR, IMPORT, CONTRACT_BEGIN, CONTRACT_END, INSTALLED_PATH } from '../packages/wizard/src/emit.mjs';
-import { EDITORS } from '../packages/wizard/src/detect.mjs';
+import { EDITORS, detectClaudePlugin, CLAUDE_PLUGIN } from '../packages/wizard/src/detect.mjs';
 import { findStandards } from '../packages/cli/src/standards.mjs';
 import { scaffold } from '../packages/mcp/src/scaffold.mjs';
 
@@ -599,6 +599,544 @@ Non-negotiables: WCAG 2.1 AA, the Global Footer is immutable
     && !text.includes('.claude/skills') && count(text, 'BEGIN:sws-pointer') === 1,
     'the old pointer is replaced in place, and the rules added under it stay');
 }
+
+// ===========================================================================
+// The per-machine install and the Claude Code plugin.
+//
+// The same 31 skills ship as a Claude Code plugin. With the plugin enabled and
+// the copies `install` writes into ~/.claude/skills, Claude Code lists every
+// skill twice. `install --claude-plugin` is how someone who chose the plugin
+// says so, and everything below is about two promises: nothing changes for
+// anyone who does not pass it, and passing it removes only what this tool
+// wrote and the person has not edited.
+//
+// EVERY HOME HERE IS FAKE. Each run gets HOME pointed at a directory under the
+// OS temp dir and the Claude config variables cleared, so neither the real
+// ~/.claude nor the real ~/.sws is read, let alone written. A stand-in `claude`
+// sits first on PATH and logs any call, because the wizard reports the plugin
+// commands and must never run one.
+// ===========================================================================
+
+const TMP = tmpdir();
+const NAMES = readdirSync(join(SOURCE, 'skills')).filter((d) => existsSync(join(SOURCE, 'skills', d, 'SKILL.md'))).sort();
+const SKILL = (name) => readFileSync(join(SOURCE, 'skills', name, 'SKILL.md'), 'utf8');
+const FOREIGN = '---\nname: their-skill\ndescription: Somebody else\'s skill, in the same directory.\n---\n\nNot ours.\n';
+const PLUGIN_KINDS = ['optional-plugin', 'install-plugin', 'enable-plugin', 'retire-duplicate-skills', 'check-plugin'];
+const INSTALL_COMMANDS = 'claude plugin marketplace add SU-SWS/synthetic-web-team && claude plugin install sws@su-sws';
+
+const shim = fresh();
+const shimLog = join(shim, 'claude-was-run.log');
+put(shim, 'claude', `#!/bin/sh\necho "$@" >> "${shimLog}"\n`);
+chmodSync(join(shim, 'claude'), 0o755);
+
+// The environment a fake home runs under. HOME and USERPROFILE both, since
+// os.homedir() reads one or the other by platform. The two Claude variables
+// are dropped unless a scenario sets them: the shell running this may export
+// its own, and a test that inherited one would read a real config directory.
+function envFor(home, extra = {}) {
+  if (!home.startsWith(TMP)) throw new Error(`refusing to use a home outside the temp dir: ${home}`);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: `${shim}${delimiter}${process.env.PATH}` };
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+  return { ...env, ...extra };
+}
+
+// `install`, through the real binary, into a fake home.
+function install(home, args = [], extra = {}) {
+  const r = spawnSync(process.execPath, [WIZARD, 'install', '--json', '--source', SOURCE, ...args],
+    { encoding: 'utf8', env: envFor(home, extra) });
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch { /* reported by the caller */ }
+  return { exit: r.status, json: out, prose: r.stderr };
+}
+
+// A home directory with somebody else's skill in both skills directories, and,
+// unless told otherwise, the sign of Claude Code that detect() looks for.
+function fakeHome({ claude = true } = {}) {
+  const home = fresh();
+  put(home, '.agents/skills/their-skill/SKILL.md', FOREIGN);
+  if (claude) {
+    put(home, '.claude/settings.json', '{}\n');
+    put(home, '.claude/skills/their-skill/SKILL.md', FOREIGN);
+  }
+  return home;
+}
+
+// Claude Code's plugin registry, in the shape 2.1.x writes it.
+const entry = (scope = 'user') => ({
+  scope, installPath: '/nowhere/plugins/cache/su-sws/sws/9.9.9', version: '9.9.9',
+  installedAt: '2026-01-01T00:00:00.000Z', lastUpdated: '2026-01-01T00:00:00.000Z',
+});
+function registry(configDir, plugins, { enabled } = {}) {
+  put(configDir, 'plugins/installed_plugins.json', `${JSON.stringify({ version: 2, plugins }, null, 2)}\n`);
+  if (enabled !== undefined) {
+    put(configDir, 'settings.json', `${JSON.stringify({ enabledPlugins: { [CLAUDE_PLUGIN.id]: enabled } }, null, 2)}\n`);
+  }
+}
+const withPlugin = (home) => registry(join(home, '.claude'), { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: true });
+
+// Every file, link and directory under a root, with a hash of each file, so
+// "wrote nothing" is a comparison rather than an impression.
+function snapshot(root) {
+  const out = {};
+  (function walk(d) {
+    for (const n of readdirSync(d).sort()) {
+      const p = join(d, n);
+      const rel = relative(root, p);
+      const st = lstatSync(p);
+      if (st.isSymbolicLink()) out[rel] = `-> ${readlinkSync(p)}`;
+      else if (st.isDirectory()) { out[`${rel}/`] = 'dir'; walk(p); }
+      else out[rel] = createHash('sha256').update(readFileSync(p)).digest('hex');
+    }
+  })(root);
+  return JSON.stringify(out);
+}
+
+const has = (home, rel) => existsSync(join(home, rel));
+// A file's text, or null once it is gone, so a deletion fails a check instead
+// of throwing out of it.
+const text = (home, rel) => (has(home, rel) ? get(home, rel) : null);
+const claudeCopy = (name) => `.claude/skills/${name}/SKILL.md`;
+const agentsCopy = (name) => `.agents/skills/${name}/SKILL.md`;
+const copies = (home, at) => NAMES.filter((n) => has(home, at(n))).length;
+const identical = (home, at) => NAMES.every((n) => text(home, at(n)) === SKILL(n));
+const kinds = (r) => r.json.next.map((n) => n.kind);
+const pluginSteps = (r) => r.json.next.filter((n) => PLUGIN_KINDS.includes(n.kind));
+const recordOf = (home) => JSON.parse(get(home, INSTALLED_PATH));
+const foreignIntact = (home) => text(home, '.agents/skills/their-skill/SKILL.md') === FOREIGN
+  && text(home, '.claude/skills/their-skill/SKILL.md') === FOREIGN;
+
+scenario('the detector: true, false, and unknown rather than a guess');
+{
+  const at = (home, env = {}) => detectClaudePlugin({ home, env });
+
+  const none = fresh();
+  check(at(none).detected === false && at(none).reason === 'no-registry', 'no Claude config directory at all: false');
+
+  const empty = fresh();
+  registry(join(empty, '.claude'), { 'other@somewhere': [entry()] });
+  check(at(empty).detected === false && at(empty).reason === 'not-listed', 'a registry that does not list it: false');
+
+  const yes = fresh();
+  registry(join(yes, '.claude'), { 'other@somewhere': [entry()], [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: true });
+  const y = at(yes);
+  check(y.detected === true && y.version === '9.9.9' && y.scope === 'user' && y.enabled === true,
+    `listed at user scope: true, with its version and scope (${JSON.stringify(y)})`);
+  check(y.id === 'sws@su-sws' && y.registry === join(yes, '.claude', 'plugins', 'installed_plugins.json'),
+    'it says which plugin it looked for and which file it read');
+
+  const off = fresh();
+  registry(join(off, '.claude'), { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: false });
+  check(at(off).detected === true && at(off).enabled === false, 'installed and switched off: true, enabled false');
+
+  const noSettings = fresh();
+  registry(join(noSettings, '.claude'), { [CLAUDE_PLUGIN.id]: [entry()] });
+  check(at(noSettings).detected === true && at(noSettings).enabled === 'unknown', 'no settings file: enabled is unknown, not assumed');
+
+  const project = fresh();
+  registry(join(project, '.claude'), { [CLAUDE_PLUGIN.id]: [entry('project'), entry('local')] });
+  check(at(project).detected === false && at(project).reason === 'project-scope',
+    'installed for one project only: false, because the other projects still need the home copies');
+
+  const both = fresh();
+  registry(join(both, '.claude'), { [CLAUDE_PLUGIN.id]: [entry('local'), entry('user')] });
+  check(at(both).detected === true && at(both).scope === 'user', 'a project entry beside a user one: true');
+
+  const single = fresh();
+  registry(join(single, '.claude'), { [CLAUDE_PLUGIN.id]: entry() });
+  check(at(single).detected === true, 'one entry as an object rather than a list is still read');
+
+  // Everything the file can be instead of what is expected.
+  const shapes = {
+    'not JSON': ['{ "version": 2, "plugins": ', 'unparseable'],
+    'an empty file': ['', 'unparseable'],
+    'a JSON array': ['[]', 'unexpected-shape'],
+    'null': ['null', 'unexpected-shape'],
+    'no plugins key': ['{"version":3,"installed":{}}', 'unexpected-shape'],
+    'plugins as a list': ['{"version":2,"plugins":[]}', 'unexpected-shape'],
+    'an entry with no scope': [`{"plugins":{"${CLAUDE_PLUGIN.id}":[{"version":"1.0.0"}]}}`, 'unexpected-shape'],
+    'an entry that is a string': [`{"plugins":{"${CLAUDE_PLUGIN.id}":"0.2.7"}}`, 'unexpected-shape'],
+    'a scope nobody has seen': [`{"plugins":{"${CLAUDE_PLUGIN.id}":[{"scope":"galaxy"}]}}`, 'unexpected-shape'],
+    'sws from another marketplace': ['{"plugins":{"sws@elsewhere":[{"scope":"user"}]}}', 'other-marketplace'],
+  };
+  for (const [name, [text, reason]] of Object.entries(shapes)) {
+    const h = fresh();
+    put(h, '.claude/plugins/installed_plugins.json', text);
+    let r;
+    try { r = at(h); } catch (err) { r = { detected: `threw ${err.message}` }; }
+    check(r.detected === 'unknown' && r.reason === reason, `${name}: unknown (${r.detected}, ${r.reason})`);
+  }
+  const listedEmpty = fresh();
+  put(listedEmpty, '.claude/plugins/installed_plugins.json', `{"plugins":{"${CLAUDE_PLUGIN.id}":[]}}`);
+  check(at(listedEmpty).detected === false, 'listed with no installs: false');
+
+  const dir = fresh();
+  mkdirSync(join(dir, '.claude/plugins/installed_plugins.json'), { recursive: true });
+  check(at(dir).detected === 'unknown' && at(dir).reason === 'unreadable', 'a directory where the file should be: unknown');
+
+  // The config directory can be somewhere else entirely.
+  const moved = fresh();
+  registry(moved, { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: true });
+  check(at(none, { CLAUDE_CONFIG_DIR: moved }).detected === true, 'CLAUDE_CONFIG_DIR is honoured: found there, with no ~/.claude');
+  check(at(yes, { CLAUDE_CONFIG_DIR: none }).detected === false, 'and ~/.claude is not read when it points elsewhere');
+  const cache = fresh();
+  put(cache, 'installed_plugins.json', JSON.stringify({ version: 2, plugins: { [CLAUDE_PLUGIN.id]: [entry()] } }));
+  check(at(none, { CLAUDE_CODE_PLUGIN_CACHE_DIR: cache }).detected === true, 'CLAUDE_CODE_PLUGIN_CACHE_DIR is honoured too');
+
+  // Read only: looking changes nothing.
+  const before = snapshot(yes);
+  at(yes); at(yes, { CLAUDE_CONFIG_DIR: moved });
+  check(snapshot(yes) === before, 'detecting writes nothing');
+}
+
+scenario('install with no flag and no plugin: what it has always done');
+{
+  const home = fakeHome();
+  const first = install(home);
+  check(first.exit === 0 && first.json?.counts.created === NAMES.length * 2,
+    `every skill is written to both directories (${first.json?.counts.created}/${NAMES.length * 2})`);
+  check(identical(home, claudeCopy) && identical(home, agentsCopy), 'both copies are byte-identical to skills/');
+  check(foreignIntact(home), 'somebody else\'s skill in each directory is untouched');
+  check(JSON.stringify(Object.keys(first.json)) === JSON.stringify(['ok', 'schema', 'scope', 'mode', 'tool', 'version',
+    'warnings', 'root', 'source', 'written', 'editors', 'plugin', 'counts', 'files', 'conflicts', 'orphans', 'next', 'notes']),
+    'the result has the fields it had, plus `plugin`');
+  const p = first.json.plugin;
+  check(p.detected === false && p.delivery === 'skills' && p.deliveryFrom === 'default' && p.retired.length === 0 && p.kept.length === 0,
+    `plugin: not detected, delivery skills, nothing retired (${JSON.stringify(p)})`);
+  check(first.json.warnings.length === 0 && first.json.notes.length === 2 && first.json.conflicts.length === 0,
+    'no new warnings, notes or conflicts');
+  check(!('delivery' in recordOf(home)) && Object.keys(recordOf(home).files).length === NAMES.length * 2,
+    'the install record is the one it always wrote: no delivery key');
+  check(JSON.stringify(kinds(first)) === JSON.stringify(['init-project', 'optional-mcp', 'optional-plugin']),
+    `next[]: the two steps it had, then the plugin as an option (${kinds(first).join(', ')})`);
+  const opt = first.json.next.at(-1);
+  check(opt.command === INSTALL_COMMANDS && /Optional, never required/.test(opt.why),
+    'the plugin step is the install commands, as data, and says it is optional');
+  check(first.json.next[1].command.startsWith('claude mcp add --scope user sws'), 'the MCP step is unchanged');
+  check(/Optional Claude Code plugin/.test(first.prose) && first.prose.includes('claude plugin install sws@su-sws'),
+    'and the prose says the same thing');
+
+  const second = install(home);
+  check(second.json.counts.created === 0 && second.json.counts.updated === 0 && second.json.counts.unchanged === NAMES.length * 2,
+    'a second run changes nothing');
+
+  // A machine with no Claude Code: nothing about the plugin beyond the field.
+  const plain = fakeHome({ claude: false });
+  const dry = install(plain, ['--dry-run']);
+  check(!dry.json.editors.some((e) => e.id === 'claude-code') && pluginSteps(dry).length === 0
+    && JSON.stringify(kinds(dry)) === JSON.stringify(['init-project', 'optional-mcp']),
+    'without Claude Code, next[] is exactly what it was');
+  check(!/plugin/i.test(dry.prose), 'and the prose does not mention a plugin');
+  check(dry.json.plugin.detected === false && dry.json.counts.files === NAMES.length * 2, 'the field is still there, and both directories are still planned');
+}
+
+scenario('the plugin is installed, and no flag was passed: recommend, change nothing');
+{
+  const home = fakeHome();
+  withPlugin(home);
+  const r = install(home);
+  check(r.json.plugin.detected === true && r.json.plugin.version === '9.9.9' && r.json.plugin.delivery === 'skills',
+    'plugin: detected, and delivery is still skills because nobody chose otherwise');
+  check(r.json.counts.created === NAMES.length * 2 && copies(home, claudeCopy) === NAMES.length,
+    'detection alone never changes what is written: both directories, as always');
+  check(!('delivery' in recordOf(home)), 'and nothing is remembered');
+  const steps = pluginSteps(r);
+  check(steps.length === 1 && steps[0].kind === 'retire-duplicate-skills'
+    && steps[0].command === 'npx @su-sws/synthetic-web-team install --claude-plugin',
+    `next[] recommends install --claude-plugin, once (${steps.map((s) => s.kind).join(', ')})`);
+  check(!r.json.next.some((n) => (n.command ?? '').startsWith('claude mcp add')),
+    'and no longer suggests registering an MCP server the plugin already carries');
+  check(/lists every skill twice/.test(r.prose), 'the prose says why');
+
+  const off = fakeHome();
+  registry(join(off, '.claude'), { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: false });
+  const o = install(off, ['--dry-run']);
+  check(o.json.plugin.detected === true && o.json.plugin.enabled === false && pluginSteps(o).length === 0,
+    'a plugin that is installed and switched off is not a second copy: nothing recommended');
+
+  const moved = fakeHome();
+  const config = fresh();
+  registry(config, { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: true });
+  const m = install(moved, ['--dry-run'], { CLAUDE_CONFIG_DIR: config });
+  check(m.json.plugin.detected === true && m.json.plugin.registry.startsWith(config), 'CLAUDE_CONFIG_DIR is honoured by the install too');
+}
+
+scenario('the registry cannot be read: say so, and offer the command that settles it');
+{
+  const home = fakeHome();
+  put(home, '.claude/plugins/installed_plugins.json', '{ not json');
+  const r = install(home);
+  check(r.json.plugin.detected === 'unknown' && r.json.plugin.reason === 'unparseable', 'plugin.detected is the string "unknown"');
+  const steps = pluginSteps(r);
+  check(steps.length === 1 && steps[0].kind === 'check-plugin' && steps[0].command === 'claude plugin list',
+    `next[] offers a read-only check, not an install and not a removal (${steps.map((s) => s.kind).join(', ')})`);
+  check(r.json.counts.created === NAMES.length * 2 && r.json.plugin.delivery === 'skills', 'and both directories are written as always');
+  check(/Could not tell whether the sws Claude Code plugin is installed/.test(r.prose), 'the prose says it could not tell');
+}
+
+scenario('install --claude-plugin: skip .claude/skills, and take back what this tool wrote there');
+{
+  const home = fakeHome();
+  install(home);
+  withPlugin(home);
+  const edited = claudeCopy(NAMES[2]);
+  const mine = `${SKILL(NAMES[2])}\nA note of my own.\n`;
+  put(home, edited, mine);
+
+  // The dry run reports all of it and writes nothing.
+  const before = snapshot(home);
+  const dry = install(home, ['--claude-plugin', '--dry-run']);
+  check(snapshot(home) === before, 'dry run: not one byte under the home directory changes');
+  check(dry.json.written === false && dry.json.plugin.delivery === 'plugin' && dry.json.plugin.deliveryFrom === 'flag',
+    'dry run: delivery is plugin, from the flag');
+  check(dry.json.counts.files === NAMES.length && dry.json.files.every((f) => f.path.startsWith('.agents/skills/')),
+    `dry run: only .agents/skills is planned (${dry.json.counts.files} files)`);
+  check(dry.json.plugin.retired.length === NAMES.length - 1 && dry.json.plugin.retired.every((x) => x.startsWith('.claude/skills/')),
+    `dry run: lists the ${NAMES.length - 1} copies it would remove`);
+  check(JSON.stringify(dry.json.plugin.kept) === JSON.stringify([{ path: edited, reason: 'edited' }])
+    && JSON.stringify(dry.json.conflicts) === JSON.stringify([edited]), 'dry run: the edited copy is a conflict, and kept');
+  check(/Files to remove/.test(dry.prose) && /Kept in \.claude\/skills\//.test(dry.prose) && dry.prose.includes(edited)
+    && /Dry run\. Nothing written\./.test(dry.prose), 'dry run: the prose shows what would go and what would stay');
+
+  const r = install(home, ['--claude-plugin']);
+  check(r.exit === 0 && r.json.plugin.retired.length === NAMES.length - 1, `${r.json.plugin.retired.length} copies retired`);
+  check(NAMES.every((n) => n === NAMES[2] || !has(home, `.claude/skills/${n}`)), 'each retired skill folder is gone');
+  check(text(home, edited) === mine, 'the edited copy is left exactly as it was');
+  check(JSON.stringify(r.json.conflicts) === JSON.stringify([edited]) && r.json.counts.conflicts === 1
+    && r.json.plugin.kept[0]?.reason === 'edited', 'and reported as a conflict');
+  check(foreignIntact(home), 'somebody else\'s skill in each directory is untouched');
+  check((text(home, '.claude/settings.json') ?? '').includes('enabledPlugins') && has(home, '.claude/plugins/installed_plugins.json'),
+    'nothing else under ~/.claude is touched');
+  check(identical(home, agentsCopy) && r.json.files.every((f) => f.status === 'unchanged'),
+    '.agents/skills is exactly as it was: every file unchanged');
+  const rec = recordOf(home);
+  check(JSON.stringify(rec.delivery) === JSON.stringify({ 'claude-code': 'plugin' }), 'the choice is in the install record');
+  check(Object.keys(rec.files).length === NAMES.length + 1 && rec.files[edited] !== undefined,
+    'which lists .agents/skills and the one copy that was kept');
+  check(pluginSteps(r).length === 0 && r.json.warnings.length === 0, 'with the plugin in place there is nothing left to recommend');
+  check(r.json.notes.length === 3 && /--no-claude-plugin/.test(r.json.notes[2]), 'a note says what changed and how to switch back');
+  check(/Removed \d+ skill\(s\) from \.claude\/skills/.test(r.prose) && /Kept in \.claude\/skills\/ because you edited them/.test(r.prose),
+    'the prose reports both');
+
+  // Remembered: a plain install keeps the choice.
+  const again = install(home);
+  check(again.json.plugin.delivery === 'plugin' && again.json.plugin.deliveryFrom === 'record', 'a plain install afterwards remembers it');
+  check(copies(home, claudeCopy) === 1 && again.json.counts.created === 0 && again.json.plugin.retired.length === 0,
+    'and does not write .claude/skills back');
+  check(JSON.stringify(again.json.conflicts) === JSON.stringify([edited]) && text(home, edited) === mine,
+    'the edited copy is reported again, and still there');
+  check(/Remembered from an earlier run/.test(again.prose), 'the prose says the choice was remembered');
+
+  // --force is how an edited copy goes, the same as for --remove.
+  const forced = install(home, ['--force']);
+  check(!has(home, `.claude/skills/${NAMES[2]}`) && forced.json.plugin.kept.length === 0 && forced.json.conflicts.length === 0,
+    '--force removes the edited copy too');
+  check(foreignIntact(home) && Object.keys(recordOf(home).files).length === NAMES.length, 'and still nothing that was not ours');
+}
+
+scenario('--claude-plugin never touches a file the record does not prove is ours');
+{
+  // No record at all: copies somebody put there by hand are not ours to remove.
+  const hand = fakeHome();
+  withPlugin(hand);
+  put(hand, claudeCopy(NAMES[0]), SKILL(NAMES[0]));
+  const h = install(hand, ['--claude-plugin']);
+  check(text(hand, claudeCopy(NAMES[0])) === SKILL(NAMES[0]) && h.json.plugin.retired.length === 0,
+    'with no install record, an identical copy in .claude/skills stays');
+  check(copies(hand, agentsCopy) === NAMES.length && copies(hand, claudeCopy) === 1, '.agents/skills is written, .claude/skills is not');
+
+  // A record that lists paths outside the one shape this tool writes there.
+  const odd = fakeHome();
+  install(odd);
+  withPlugin(odd);
+  const precious = 'not a skill\n';
+  put(odd, '.claude/precious.txt', precious);
+  put(odd, '.claude/skills/their-skill/notes/SKILL.md', precious);
+  put(odd, '.claude/skills/SKILL.md', precious);
+  const rec = recordOf(odd);
+  for (const rel of ['.claude/skills/../precious.txt', '.claude/skills/their-skill/notes/SKILL.md', '.claude/skills/SKILL.md',
+    '.claude/settings.json', '.claude/skills/their-skill/SKILL.md/../SKILL.md']) {
+    rec.files[rel] = hash(precious);
+  }
+  rec.files['.claude/settings.json'] = hash(get(odd, '.claude/settings.json'));
+  put(odd, INSTALLED_PATH, JSON.stringify(rec));
+  const o = install(odd, ['--claude-plugin']);
+  check(text(odd, '.claude/precious.txt') === precious && text(odd, '.claude/skills/their-skill/notes/SKILL.md') === precious
+    && text(odd, '.claude/skills/SKILL.md') === precious && has(odd, '.claude/settings.json') && foreignIntact(odd),
+    'a record entry that is not <dir>/<name>/SKILL.md is never deleted, whatever its hash');
+  check(o.json.plugin.retired.length === NAMES.length && o.json.plugin.retired.every((x) => /^\.claude\/skills\/[^/]+\/SKILL\.md$/.test(x)),
+    'only the skill files themselves are retired');
+
+  // A copy replaced by a link is left, with or without --force.
+  const linked = fakeHome();
+  install(linked);
+  withPlugin(linked);
+  const target = join(linked, 'my-own-skill.md');
+  writeFileSync(target, SKILL(NAMES[1]));
+  rmSync(join(linked, claudeCopy(NAMES[1])));
+  symlinkSync(target, join(linked, claudeCopy(NAMES[1])));
+  const l = install(linked, ['--claude-plugin', '--force']);
+  check(lstatSync(join(linked, claudeCopy(NAMES[1]))).isSymbolicLink() && existsSync(target)
+    && l.json.plugin.kept.some((k) => k.path === claudeCopy(NAMES[1]) && k.reason === 'symlink'),
+    'a copy that is now a symbolic link is kept and reported, even with --force');
+}
+
+scenario('--claude-plugin before the plugin is there: done, and said plainly');
+{
+  const home = fakeHome();
+  install(home);
+  const r = install(home, ['--claude-plugin']);
+  check(r.exit === 0 && copies(home, claudeCopy) === 0 && r.json.plugin.delivery === 'plugin',
+    'the choice is honoured: it is the person\'s to make');
+  check(r.json.warnings.length === 1 && /no SWS skills/.test(r.json.warnings[0]), 'a warning says Claude Code has no skills from either source');
+  const steps = pluginSteps(r);
+  check(steps.length === 1 && steps[0].kind === 'install-plugin' && steps[0].command === INSTALL_COMMANDS,
+    `next[] carries the install commands, no longer as an option (${steps.map((s) => s.kind).join(', ')})`);
+  check(/Install the Claude Code plugin/.test(r.prose), 'and the prose leads with it');
+
+  const off = fakeHome();
+  registry(join(off, '.claude'), { [CLAUDE_PLUGIN.id]: [entry()] }, { enabled: false });
+  const o = install(off, ['--claude-plugin', '--dry-run']);
+  check(pluginSteps(o).map((s) => s.kind).join() === 'enable-plugin' && o.json.warnings.length === 1,
+    'installed but disabled: next[] says to enable it');
+
+  const unknown = fakeHome();
+  put(unknown, '.claude/plugins/installed_plugins.json', '[]');
+  const u = install(unknown, ['--claude-plugin', '--dry-run']);
+  check(pluginSteps(u).map((s) => s.kind).join() === 'check-plugin' && u.json.warnings.length === 1,
+    'could not tell: next[] offers the read-only check');
+}
+
+scenario('install --no-claude-plugin switches back');
+{
+  const home = fakeHome();
+  install(home);
+  withPlugin(home);
+  const edited = claudeCopy(NAMES[4]);
+  const mine = `${SKILL(NAMES[4])}\nMine.\n`;
+  put(home, edited, mine);
+  install(home, ['--claude-plugin']);
+  check(copies(home, claudeCopy) === 1, 'starting from the plugin choice, with one edited copy kept');
+
+  const back = install(home, ['--no-claude-plugin']);
+  check(back.json.plugin.delivery === 'skills' && back.json.plugin.deliveryFrom === 'flag', 'delivery is skills again');
+  check(back.json.counts.created === NAMES.length - 1 && copies(home, claudeCopy) === NAMES.length,
+    `.claude/skills is restored (${back.json.counts.created} created)`);
+  check(NAMES.every((n) => n === NAMES[4] || text(home, claudeCopy(n)) === SKILL(n)), 'byte-identical to skills/');
+  check(text(home, edited) === mine && JSON.stringify(back.json.conflicts) === JSON.stringify([edited]),
+    'the edited copy is still theirs, and still a conflict, as it would be on any install');
+  check(!('delivery' in recordOf(home)) && Object.keys(recordOf(home).files).length === NAMES.length * 2,
+    'the record drops the choice and lists both directories again');
+  check(pluginSteps(back).map((s) => s.kind).join() === 'retire-duplicate-skills', 'and with the plugin still installed, the duplicate is recommended away again');
+  const plainAgain = install(home);
+  check(plainAgain.json.plugin.delivery === 'skills' && plainAgain.json.plugin.deliveryFrom === 'default' && copies(home, claudeCopy) === NAMES.length,
+    'a plain install after that stays switched back');
+}
+
+scenario('install --remove still removes everything this tool owns');
+{
+  const home = fakeHome();
+  install(home);
+  withPlugin(home);
+  const edited = claudeCopy(NAMES[5]);
+  put(home, edited, `${SKILL(NAMES[5])}\nMine.\n`);
+  install(home, ['--claude-plugin']);
+
+  const r = install(home, ['--remove']);
+  check(r.json.removed.length === NAMES.length && copies(home, agentsCopy) === 0, 'every .agents/skills copy is removed');
+  check(JSON.stringify(r.json.kept) === JSON.stringify([edited]) && has(home, edited), 'the edited copy in .claude/skills is kept, as --remove always did');
+  const rec = recordOf(home);
+  check(JSON.stringify(Object.keys(rec.files)) === JSON.stringify([edited]) && rec.delivery?.['claude-code'] === 'plugin',
+    'the record keeps that one file, and the choice it was kept under');
+  check(install(home, ['--dry-run']).json.plugin.delivery === 'plugin', 'so a later install does not write .claude/skills back around it');
+
+  const f = install(home, ['--remove', '--force']);
+  check(f.json.removed.length === 1 && !has(home, edited) && !has(home, INSTALLED_PATH) && !has(home, '.sws'),
+    '--remove --force takes the last file and the record with it');
+  check(foreignIntact(home) && has(home, '.claude/plugins/installed_plugins.json'), 'and nothing that was not ours');
+  const after = install(home, ['--dry-run']);
+  check(after.json.plugin.delivery === 'skills' && after.json.counts.files === NAMES.length * 2,
+    'with the record gone the choice is gone: an uninstall leaves no settings behind');
+
+  // From the default state, as before.
+  const plain = fakeHome();
+  install(plain);
+  const p = install(plain, ['--remove']);
+  check(p.json.removed.length === NAMES.length * 2 && copies(plain, claudeCopy) === 0 && copies(plain, agentsCopy) === 0 && foreignIntact(plain),
+    'a default install is removed whole, as it always was');
+
+  const mixed = install(fakeHome(), ['--remove', '--claude-plugin']);
+  check(mixed.exit === 2 && /install --claude-plugin/.test(mixed.json?.detail ?? ''), '--remove with --claude-plugin is bad input, and says what to run instead');
+}
+
+scenario('the flag is for install, and only one way at a time');
+{
+  const both = install(fakeHome(), ['--claude-plugin', '--no-claude-plugin']);
+  check(both.exit === 2 && both.json?.ok === false, `both flags at once: exit 2 (got ${both.exit})`);
+  for (const job of ['init', 'add']) {
+    const root = fresh();
+    const r = spawnSync(process.execPath, [WIZARD, job, root, '--json', '--source', SOURCE, '--claude-plugin'],
+      { encoding: 'utf8', env: envFor(fakeHome()) });
+    check(r.status === 2 && readdirSync(root).length === 0, `${job} --claude-plugin: exit 2, nothing written (got ${r.status})`);
+  }
+}
+
+scenario('init and add, root layout: one optional pointer at the plugin, and nothing else changes');
+{
+  const project = (job, home, extra = [], env = {}) => {
+    const root = fresh();
+    const r = spawnSync(process.execPath, [WIZARD, job, root, '--json', '--source', SOURCE,
+      '--answers', JSON.stringify(answers), ...extra], { encoding: 'utf8', env: envFor(home, env) });
+    return { root, exit: r.status, json: JSON.parse(r.stdout), prose: r.stderr };
+  };
+  const expected = ['.mcp.json', '.sws', 'AGENTS.md', 'CLAUDE.md'];
+
+  const home = fakeHome();
+  const homeBefore = snapshot(home);
+  for (const job of ['init', 'add']) {
+    const r = project(job, home, ['--editors', 'claude-code']);
+    const steps = pluginSteps(r);
+    check(steps.length === 1 && steps[0].kind === 'optional-plugin' && steps[0].command === INSTALL_COMMANDS
+      && /Optional, never required/.test(steps[0].why), `${job}: one optional-plugin step, with the install commands`);
+    check(r.json.plugin.detected === false && r.json.plugin.delivery === 'skills' && !('retired' in r.json.plugin),
+      `${job}: the result carries the plugin field`);
+    check(JSON.stringify(readdirSync(r.root).sort()) === JSON.stringify(expected) && r.json.counts.created === files.length,
+      `${job}: the files written are the ones it always wrote`);
+    const without = kinds(r).filter((k) => k !== 'optional-plugin');
+    check(without.at(-1) === 'verify' && without.includes('optional-mcp') && without[0] === 'read-contract',
+      `${job}: the other steps are where they were`);
+    check(/Optional, for Claude Code/.test(r.prose), `${job}: the prose mentions it once, as optional`);
+  }
+  check(snapshot(home) === homeBefore, 'a project install writes nothing in the home directory');
+
+  const other = project('add', home, ['--editors', 'cursor']);
+  check(pluginSteps(other).length === 0 && !/plugin/i.test(other.prose), 'not offered when Claude Code is not one of the project\'s tools');
+
+  const installed = fakeHome();
+  withPlugin(installed);
+  const i = project('add', installed, ['--editors', 'claude-code']);
+  check(i.json.plugin.detected === true && pluginSteps(i).length === 0, 'not offered when the plugin is already installed');
+
+  const unknown = fakeHome();
+  put(unknown, '.claude/plugins/installed_plugins.json', 'x');
+  const u = project('add', unknown, ['--editors', 'claude-code']);
+  check(u.json.plugin.detected === 'unknown' && pluginSteps(u).length === 0, 'and not when it could not tell: a project install does not guess');
+
+  const oneProject = fakeHome();
+  registry(join(oneProject, '.claude'), { [CLAUDE_PLUGIN.id]: [entry('project')] });
+  const op = project('add', oneProject, ['--editors', 'claude-code']);
+  check(op.json.plugin.detected === false && op.json.plugin.reason === 'project-scope' && pluginSteps(op).length === 0,
+    'nor when it is installed for one project, which may be this one');
+
+  const chose = fakeHome();
+  install(chose);
+  withPlugin(chose);
+  install(chose, ['--claude-plugin']);
+  check(project('add', chose, ['--editors', 'claude-code']).json.plugin.delivery === 'plugin',
+    'the field reports the delivery choice the per-machine install recorded');
+}
+
+check(!existsSync(shimLog), `the wizard never ran a claude command${existsSync(shimLog) ? `: ${readFileSync(shimLog, 'utf8').trim()}` : ''}`);
 
 for (const d of scratch) rmSync(d, { recursive: true, force: true });
 console.log(`\n${passes} passed`);

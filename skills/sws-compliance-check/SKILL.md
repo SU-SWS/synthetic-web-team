@@ -123,7 +123,7 @@ workaround. Write it to `.sws/acknowledged.yml`:
 - check: a11y.contrast
   path: src/components/Legacy.astro
   reason: Vendor widget; contrast fix requested from vendor 2026-08-04
-  accepted_by: sheamck@stanford.edu
+  accepted_by: you@stanford.edu
   date: 2026-08-11
   review_by: 2026-11-10
 ```

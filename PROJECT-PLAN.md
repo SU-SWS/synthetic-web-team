@@ -31,6 +31,8 @@ Four commitments shape every decision below, and they share one instinct: own th
 
 **Recipes, not starter code.** We do not package, vendor, or maintain application code. Instead we maintain **recipes**: requirement documents an agent follows to generate a project at whatever the current versions are, delegating boilerplate to the upstream official scaffolders (`npm create astro@latest` and friends). This is the same instinct as convention-over-compilation applied one layer up. A template starts rotting the day it is committed and every consumer inherits the rot; a recipe that says what must be true stays correct across upstream releases, and lets the user swap pieces deliberately. The tradeoff is that we lose the template as a canary for upstream breakage, which we replace with a scheduled job that runs each recipe against current-latest and reports drift.
 
+**Qualified on 2 December 2026.** One tool, Claude Code, gained a thin native adapter: a plugin in `adapters/claude/` that reads `skills/` in place and adds entry points, read-only reviewers and advisory hooks. Those files are checked in and updated through Claude Code's marketplace rather than emitted once by the wizard, so for that one tool there is now something to keep in step, chiefly the manifest's version. What did not change: there is still no compiler and no generated copy, the adapter holds no knowledge (it wires and sequences, and points at the core for every fact), and it has one CI gate of its own, `scripts/validate-plugin.mjs`, which polices only the adapter: a deliberate, bounded exception to not gating our own tooling. The portable core works unaided exactly as before. Design in `docs/claude-harness.md`.
+
 ---
 
 ## 2. Decisions locked
@@ -48,6 +50,8 @@ Four commitments shape every decision below, and they share one instinct: own th
 | Design system | **Decanter 8 only**, CSS-first on Tailwind 4 | No Tailwind 3 pin, no preset bridge, no separate tokens package |
 | Cookies | No consent banner. Central policy on www.stanford.edu | Guidance actively tells units not to build one |
 | `decanter-mcp` | Not a v1 dependency | Our MCP reads Decanter's own CSS. Revisit when it supports v8 |
+
+**Qualified on 2 December 2026.** *Distribution* stays convention-first: the portable core is unchanged and the wizard still emits per-editor files once. Claude Code additionally has an optional plugin, native files kept in this repository, which is a third entry point beside the `npx` CLI and the MCP server (*Wizard*). It adds no compiler and no generated copy, and its hooks are advisory like everything else (*Enforcement*). See section 1.
 
 **Naming.** `synthetic-web-team` is a good working name and I would keep it as the repo. For the user-facing command I recommend `sws`, because people will type it constantly. Alternative project names that fit the Decanter metaphor if you want something warmer: **Cellar** (where the decanters live), **Steward**, **Farm**.
 
@@ -208,6 +212,8 @@ Without any compiler, these paths are read natively today:
 - Skill frontmatter: `name` and `description` are the only universally required and universally supported keys. Body target 1,500 to 2,000 words, details in `references/`, code in `scripts/`, templates in `assets/`.
 
 Everything beyond that is per-tool. Subagent frontmatter vocabularies, hook event names, and permission semantics do not translate, which is exactly why we are not translating them.
+
+**Qualified on 2 December 2026.** Still not translated: the Claude Code adapter is written by hand in that one tool's native form, and the portable skills keep their two frontmatter keys. What changed is that we now ship one tool's native subagents and hooks, under `adapters/claude/`, beside the core rather than in it. Codex and Gemini adapters, if they come, go beside it under the same rule.
 
 ---
 
@@ -406,6 +412,8 @@ The design problem here is not retrieval, it is **precedence**. Most existing SW
 
 Roles are skills, not subagents. This is the portability decision paying off: a `SKILL.md` with `name` and `description` loads in nine tools unaided, whereas a subagent definition loads in one.
 
+**Qualified on 2 December 2026.** Roles remain skills. The Claude Code adapter adds five read-only reviewer subagents, and each one is a wrapper: it preloads role skills by name, reads the standards, and holds no knowledge of its own. Delete the adapter and no role is lost.
+
 ### Built in v1 (8)
 
 Each ships as `packages/standards/skills/role-<name>/` containing `SKILL.md` (under 2,000 words), `references/` (the long-form detail), `assets/` (templates), and where useful `scripts/`.
@@ -543,6 +551,8 @@ resolve, but the copy they resolve to now lives in the home directory:
 | Cline, Roo, Junie, Kiro, Continue | Thin stub, documented in `docs/editors.md` |
 
 Two deliberate choices here. **The per-editor files are thin pointers, not content copies**, so there is no place for content to diverge. And **each emitted file is self-sufficient about the fact that it is a pointer**, because precedence and merge order are not uniform across these tools and layering cannot be relied on.
+
+**Qualified on 2 December 2026.** The Claude Code adapter is held to the same rule: its files point at skills, standards and the CLI and restate none of them, and `scripts/validate-plugin.mjs` checks that mechanically.
 
 ### Optional MCP server
 
@@ -924,6 +934,8 @@ The uninstall rate and the acceptance-register usage are the two that tell us wh
 | Policy content goes stale | High | L0 is small, cited, and dated. Each policy file carries a `reviewed:` date and `sws doctor` nags when one is over a year old. Same nag ladder, applied to ourselves |
 | Scope creep into a Drupal platform product | High | v1 is static sites to Pages. Drupal is explicitly v2. `sws-diverge` absorbs one-off requests without expanding the supported surface |
 | Nobody adopts it | High | Three to five pilots in Phase 6 before public launch, and the uninstall metric as an honest tripwire |
+
+**Qualified on 2 December 2026**, on the first row. The Claude Code plugin format is exactly the fast-churning surface that row is about. The mitigation is restated rather than dropped: the adapter holds no knowledge, so it can be deleted without loss, and `claude plugin validate` is the tripwire when the format moves.
 
 ---
 

@@ -17,9 +17,11 @@ person.
   real mouse and a real Tab key, because axe reads a static snapshot and a
   colour-only hover state is invisible to it
 - Build verification
-- 47 acceptance criteria per recipe
-- Link checking and a post-deploy sweep
-- A weekly recipe canary that generates a project from scratch and checks it
+- The acceptance criteria in the recipe's `acceptance.yml`
+
+Not running yet: link checking, a post-deploy sweep, and the recipe canary that
+generates a project from scratch and checks it. The canary is deliberately
+deferred.
 
 Playwright is the forward default. Three SWS repos run Cypress with e2e and
 component testing (`adapt-stanford-homesite`, `adapt-directory`, `ccc-bulletin`),

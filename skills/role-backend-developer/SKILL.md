@@ -15,8 +15,11 @@ compliance tier, an attack surface, and something to patch forever.
 
 Common requirements that do **not** need one:
 
-- **Content that changes often.** Use a CMS with a webhook-triggered rebuild. The
-  site stays static and an editor never touches git.
+- **Content that changes often.** Edit it in the repo: a commit to `main` from
+  the GitHub web UI rebuilds the site, and it stays static. A CMS with a
+  webhook-triggered rebuild is out of scope for this package right now, not
+  forbidden (`standards/scope.md`). If the unit needs one, say so rather than
+  wiring one up.
 - **Search.** Algolia DocSearch is hosted and free for public education content.
 - **A contact form.** A hosted form service, or a Netlify function, beats standing
   up an application.

@@ -33,3 +33,8 @@ dist
 # Local prior-art index. Contains paths from the user's own disk and must never
 # be committed or transmitted.
 .sws/prior-art.local.yml
+
+# Claude Code plugin eval reports, written beside the cases by
+# `npm run eval:claude`. Each run is one model's answers on one day; the cases
+# are what is kept.
+adapters/claude/evals/results/

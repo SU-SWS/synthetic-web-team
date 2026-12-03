@@ -13,6 +13,11 @@ One command. It reads `standards/stack/requirements.yml`, probes for each tool,
 and tells you what is missing and why it matters. Use `--format json` if you are
 acting on the result programmatically.
 
+**`npx sws` is this CLI only once the project's dependencies are installed.**
+Unscoped `sws` on the public registry is an unrelated package, so run
+`npm install` first. With no project on the machine yet, name the package:
+`npx -p @su-sws/synthetic-web-team sws preflight`.
+
 **It does not install anything, and it deliberately does not tell you how to.**
 That part is yours: you know what platform you are on and what package manager
 exists, and a hardcoded install matrix would be a guess about someone else's

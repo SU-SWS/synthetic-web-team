@@ -39,6 +39,8 @@ the order, the questions, and the judgment.
 npx sws preflight        # then install what it names, then run it again
 ```
 
+Run `npm install` first: unscoped `sws` on the registry is an unrelated package.
+
 **The Vercel CLI is optional here**, same as Netlify's —
 `standards/stack/requirements.yml` marks `vercel-cli` `optional: true` because
 Vercel deploys from its git integration, not from the CLI. Install it anyway

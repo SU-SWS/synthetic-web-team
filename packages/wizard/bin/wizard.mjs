@@ -14,10 +14,11 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { detect, deriveTier } from '../src/detect.mjs';
+import { detect, deriveTier, detectClaudePlugin, CLAUDE_PLUGIN } from '../src/detect.mjs';
 import {
   plan, write, remove, ensureDevDependency, plannedMigration, readInstalled,
-  STANDARDS_DIR, LAYOUTS, CONTAINED_CONTRACT,
+  plannedRetire, readDelivery, STANDARDS_DIR, LAYOUTS, CONTAINED_CONTRACT,
+  CLAUDE_SKILLS, PLUGIN_DELIVERY,
 } from '../src/emit.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -35,6 +36,8 @@ const { values: flags, positionals } = parseArgs({
     force: { type: 'boolean', default: false },
     layout: { type: 'string' },
     remove: { type: 'boolean', default: false },
+    'claude-plugin': { type: 'boolean', default: false },
+    'no-claude-plugin': { type: 'boolean', default: false },
     help: { type: 'boolean', short: 'h', default: false },
   },
 });
@@ -116,6 +119,21 @@ const HELP = `
   nothing else: no standards, no AGENTS.md, nothing per-site, because at that
   point there is no site. Undo it with 'install --remove'.
 
+  CLAUDE CODE PLUGIN. The same skills also ship as a Claude Code plugin, with
+  reviewers, entry points and advisory checks on top. It is optional, and
+  Claude Code installs it, never this tool:
+
+    claude plugin marketplace add SU-SWS/synthetic-web-team
+    claude plugin install sws@su-sws
+
+  With the plugin and ~/.claude/skills both in place Claude Code lists every
+  skill twice, so pick one. 'install --claude-plugin' leaves Claude Code to the
+  plugin and keeps ~/.agents/skills for every other tool. Nothing changes
+  unless you pass it, and 'install --no-claude-plugin' switches back. With
+  --json every result has a 'plugin' field: detected (true, false or
+  "unknown") and delivery (skills or plugin), and next[] carries the commands
+  above as a step where they apply. They are reported, never run.
+
   'init' and 'add' write the contract into AGENTS.md, and the standards and the
   per-site record (owners, compliance tier, divergences, accepted risks) into
   .sws/, and no skills, because those are installed once for every project.
@@ -156,6 +174,16 @@ const HELP = `
                    install record lists, so unrelated skills in your skills
                    directories are never touched, and a file you edited is kept
                    and reported rather than deleted.
+  --claude-plugin  With 'install' only. Claude Code takes its skills from the
+                   sws plugin, so ~/.claude/skills is not written, and the
+                   copies this tool put there are removed: only files the
+                   install record lists that you have not edited. An edited
+                   copy is kept and reported (--force removes it too), and
+                   no other skill there is touched. ~/.agents/skills is
+                   written as always. Remembered in ~/.sws/installed.json, so
+                   a plain 'install' keeps it. --dry-run lists what would go.
+  --no-claude-plugin
+                   Switch back: 'install' writes ~/.claude/skills again.
 
   Answer keys: siteName, unit, purpose, url, recipe, businessOwnerName,
   businessOwnerEmail, techAdminName, techAdminEmail, and the booleans
@@ -324,6 +352,25 @@ if (!LAYOUTS.includes(layout)) {
 const contained = layout === 'contained';
 const contractPath = contained ? CONTAINED_CONTRACT : 'AGENTS.md';
 
+// Where Claude Code gets its skills is a choice about a person's machine, so it
+// belongs to `install` alone. `init` and `add` write no skills, and a flag that
+// was accepted there and did nothing would read as having worked.
+if (flags['claude-plugin'] && flags['no-claude-plugin']) {
+  die(2, '--claude-plugin and --no-claude-plugin are opposites', 'Pass one of them.');
+}
+if ((flags['claude-plugin'] || flags['no-claude-plugin']) && mode !== 'user') {
+  die(2, '--claude-plugin applies to install',
+    "'init' and 'add' write no skills, so there is nothing for it to choose. Run it as: install --claude-plugin");
+}
+if ((flags['claude-plugin'] || flags['no-claude-plugin']) && flags.remove) {
+  die(2, '--remove takes everything this install recorded, whichever way Claude Code gets its skills',
+    'To take back only the copies in ~/.claude/skills, run: install --claude-plugin');
+}
+
+// The Claude Code plugin's install, as one line a shell can run. Reported in
+// next[], never run from here.
+const PLUGIN_INSTALL = CLAUDE_PLUGIN.install.join(' && ');
+
 const B = (s) => (process.stdout.isTTY ? `\x1b[1m${s}\x1b[0m` : s);
 const D = (s) => (process.stdout.isTTY ? `\x1b[2m${s}\x1b[0m` : s);
 
@@ -364,7 +411,48 @@ if (mode === 'user') {
     process.exit(0);
   }
 
-  const userFiles = plan({ root, source, editors: [], answers: {}, tier: {}, scope: 'user' });
+  // WHICH WAY CLAUDE CODE GETS ITS SKILLS. A copy in .claude/skills, as always,
+  // unless the person chose the plugin: with the flag on this run, or on an
+  // earlier one that the install record remembers. Detecting the plugin never
+  // changes what is written. It only changes what is recommended, because
+  // removing 31 files from a home directory is a decision, not an inference.
+  //
+  // The Claude config directory is looked for under the directory being
+  // installed into, so an install pointed at a scratch home reads that home's
+  // plugin registry and not the real one.
+  const hasClaude = detected.some((e) => e.id === 'claude-code');
+  const plugin = detectClaudePlugin({ home: root });
+  const remembered = readDelivery(root);
+  const delivery = flags['claude-plugin'] ? { ...PLUGIN_DELIVERY }
+    : flags['no-claude-plugin'] ? null
+      : remembered;
+  const viaPlugin = Boolean(delivery);
+  const deliveryFrom = flags['claude-plugin'] || flags['no-claude-plugin'] ? 'flag'
+    : remembered ? 'record' : 'default';
+  // Installed AND not switched off: only then is it a second copy of the skills.
+  const pluginLive = plugin.detected === true && plugin.enabled !== false;
+  const claudeInPlay = hasClaude || plugin.detected === true || viaPlugin;
+  const whyUnknown = {
+    unreadable: 'it could not be read',
+    unparseable: 'it is not JSON',
+    'unexpected-shape': 'it is not shaped the way this tool expects',
+    'other-marketplace': `it lists ${plugin.found}, a plugin of the same name from another marketplace`,
+  }[plugin.reason] ?? 'it could not be read';
+
+  const userFiles = plan({ root, source, editors: [], answers: {}, tier: {}, scope: 'user', delivery });
+  // What choosing the plugin takes back, worked out before anything is
+  // written so it is on screen with the files to write. Empty by default.
+  const retirePlan = plannedRetire(root, userFiles, { delivery, force: flags.force });
+
+  // Choosing the plugin without having it leaves Claude Code with neither.
+  // Said, not refused: the order of the two installs is the person's business.
+  const pluginWarning = !viaPlugin || pluginLive ? null
+    : `Claude Code is set to take its skills from the sws plugin, so ${CLAUDE_SKILLS}/ is not written, but `
+      + (plugin.detected === true ? 'the plugin is installed and disabled'
+        : plugin.detected === 'unknown' ? `this could not tell whether the plugin is installed (${plugin.registry}: ${whyUnknown})`
+          : plugin.reason === 'project-scope' ? 'the plugin is installed for one project only'
+            : 'the plugin was not found')
+      + '. Until that changes Claude Code has no SWS skills from either. See next[], or switch back with `install --no-claude-plugin`.';
 
   say(`\n${B('Stanford Web Services')}  ${D('installing into your tools')}\n`);
   say(`  ${B('Files to write')}  ${D(root)}\n`);
@@ -372,8 +460,38 @@ if (mode === 'user') {
     const n = userFiles.filter((f) => f.path.startsWith(`${target}/`)).length;
     say(`    ${target}/skills/  ${D(`${n} skills`)}`);
   }
+  if (viaPlugin) {
+    say(`\n  ${B('Claude Code takes its skills from the sws plugin,')} ${D(`so ${CLAUDE_SKILLS}/`)}`);
+    say(`  ${D(`is not written. ${deliveryFrom === 'record' ? 'Remembered from an earlier run.'
+      : flags['dry-run'] ? "A real run records the choice, so a plain 'install' keeps it."
+        : "Recorded, so a plain 'install' keeps it."}`)}`);
+    say(`  ${D("'install --no-claude-plugin' switches back.")}`);
+    if (retirePlan.retired.length) {
+      say(`\n  ${B('Files to remove')}\n`);
+      say(`    ${CLAUDE_SKILLS}/  ${D(`${retirePlan.retired.length} copies this tool wrote there, unedited since`)}`);
+    }
+    if (retirePlan.kept.length) {
+      say(`\n  ${B(`Kept in ${CLAUDE_SKILLS}/`)}  ${D(`${retirePlan.kept.length}, edited since or a symbolic link`)}`);
+      // A real run names them once it has finished. A dry run has no later.
+      if (flags['dry-run']) for (const k of retirePlan.kept) say(`    ${k.path}`);
+    }
+  }
   say(`\n  ${D('Nothing per-site is written here. No standards, no AGENTS.md, no')}`);
   say(`  ${D('manifest — there is no project yet. Run this once per machine.')}`);
+  if (pluginWarning) {
+    say(`\n  ${B(plugin.detected === 'unknown' ? 'Could not tell whether the sws plugin is in place.'
+      : plugin.detected === true ? 'The sws plugin is installed and disabled.'
+        : 'The sws plugin is not in place yet.')} ${D('Until it is,')}`);
+    say(`  ${D('Claude Code has no SWS skills from either source.')}`);
+  } else if (!viaPlugin && pluginLive) {
+    say(`\n  ${B('The sws plugin is installed in Claude Code,')} ${D('and this writes the same')}`);
+    say(`  ${D(`skills to ${CLAUDE_SKILLS}/, so Claude Code lists each one twice.`)}`);
+    say(`  ${D("'install --claude-plugin' leaves it the plugin's copy and removes only the")}`);
+    say(`  ${D('copies this tool wrote.')}`);
+  } else if (!viaPlugin && claudeInPlay && plugin.detected === 'unknown') {
+    say(`\n  ${D('Could not tell whether the sws Claude Code plugin is installed:')}`);
+    say(`  ${D(`${plugin.registry}: ${whyUnknown}.`)}`);
+  }
 
   // Only ever the skills we wrote. A home skills directory holds other people's
   // work, and the install record is what keeps the two apart.
@@ -383,7 +501,15 @@ if (mode === 'user') {
       why: 'The second half of the install. Run it inside a repository to write AGENTS.md, the standards, and the per-site record. The skills you just installed are what know how to do it.',
     },
   ];
-  if (detected.some((e) => e.id === 'claude-code')) {
+  if (hasClaude && pluginLive) {
+    // The plugin already registers this server for Claude Code, under the same
+    // command, so registering it again at user scope would only be a second
+    // definition of one server.
+    userNext.push({
+      kind: 'optional-mcp', command: 'npx -y @su-sws/synthetic-web-team-mcp --help',
+      why: 'An MCP server for these standards. The sws plugin already carries it for Claude Code, so nothing is needed there. For any other tool it can be registered in that tool\'s user-level MCP config so it covers every project. Optional, never required. Paths differ per tool, so this does not guess at one.',
+    });
+  } else if (hasClaude) {
     userNext.push({
       kind: 'optional-mcp', command: 'claude mcp add --scope user sws -- npx -y @su-sws/synthetic-web-team-mcp',
       why: 'Registers the standards as MCP tools for every project at once. Optional, never required: everything it exposes is also a file under standards/ once a project is initialised.',
@@ -394,16 +520,85 @@ if (mode === 'user') {
       why: 'An MCP server for these standards, which can be registered in your tool\'s user-level MCP config so it covers every project. Optional, never required. Paths differ per tool, so this does not guess at one.',
     });
   }
+  const mcpStep = userNext[userNext.length - 1];
 
+  // The plugin, as data, and only where Claude Code is one of the tools. At
+  // most one entry, and which one depends on what was found:
+  //
+  //   not installed            how to install it. Optional, unless the person
+  //                            already chose it, in which case it is what
+  //                            stands between Claude Code and any skills.
+  //   installed, copies too    how to stop every skill being listed twice
+  //   could not tell           the read-only command that settles it
+  //
+  // None of these is run from here. Each changes a person's Claude Code setup,
+  // or deletes files from their home directory, so each is theirs to run.
+  if (claudeInPlay) {
+    const carries = 'It carries the same skills as this install, plus read-only reviewers, entry points for starting, reviewing and shipping a site, and advisory checks that never block.';
+    if (plugin.detected === 'unknown') {
+      userNext.push({
+        kind: 'check-plugin', command: 'claude plugin list',
+        why: `Could not tell whether the sws Claude Code plugin is installed: ${plugin.registry}: ${whyUnknown}. This command only reads, and its answer settles it. `
+          + (viaPlugin
+            ? 'If it is not listed, Claude Code has no SWS skills until it is installed.'
+            : `If it is listed, \`install --claude-plugin\` stops Claude Code listing every skill twice. If it is not, the plugin is optional.`),
+      });
+    } else if (plugin.detected === false) {
+      const oneProject = plugin.reason === 'project-scope';
+      const partial = oneProject ? ' It is installed for one project only at the moment; this installs it for every project.' : '';
+      userNext.push(viaPlugin ? {
+        kind: 'install-plugin', command: PLUGIN_INSTALL,
+        why: `Claude Code is set to take its skills from the sws plugin, and the plugin ${oneProject ? 'is installed for one project only' : 'was not found'}, so until this is run Claude Code has no SWS skills${oneProject ? ' anywhere else' : ''}. It changes the person's Claude Code setup, so it is theirs to run; this tool never runs it. \`install --no-claude-plugin\` is the way back to a copy in ~/.claude/skills.`,
+      } : {
+        kind: 'optional-plugin', command: PLUGIN_INSTALL,
+        why: `The Claude Code plugin. Optional, never required. ${carries}${partial} It changes the person's Claude Code setup, so ask before running it; this tool never runs it. Afterwards run \`install --claude-plugin\`, or Claude Code lists every skill twice: once from the plugin and once from ~/.claude/skills.`,
+      });
+    } else if (plugin.enabled === false) {
+      // Switched off on purpose, most likely. Only worth a step when the
+      // person has also said the plugin is where the skills come from.
+      if (viaPlugin) {
+        userNext.push({
+          kind: 'enable-plugin', command: `claude plugin enable ${CLAUDE_PLUGIN.id}`,
+          why: 'Claude Code is set to take its skills from the sws plugin, and the plugin is installed and disabled, so Claude Code has no SWS skills. Enable it, or switch back with `install --no-claude-plugin`.',
+        });
+      }
+    } else if (!viaPlugin) {
+      userNext.push({
+        kind: 'retire-duplicate-skills', command: 'npx @su-sws/synthetic-web-team install --claude-plugin',
+        why: `The sws plugin is installed in Claude Code${plugin.version ? ` (${plugin.version})` : ''} and this install writes the same skills into ~/.claude/skills, so Claude Code lists every skill twice, updated through two channels, and a bare skill name resolves to the home copy. This leaves Claude Code to the plugin: it removes only the copies this tool wrote there and you have not edited, keeps ~/.agents/skills for every other tool, and remembers the choice. Optional, and \`install --no-claude-plugin\` undoes it.`,
+      });
+    }
+  }
+  const pluginStep = userNext.find((n) => ['optional-plugin', 'install-plugin', 'enable-plugin', 'retire-duplicate-skills', 'check-plugin'].includes(n.kind));
+
+  // `plugin` is what was found and what was chosen, in one place. `detected` is
+  // true, false or the string "unknown"; `delivery` is where Claude Code's
+  // skills come from as of this run, `skills` (a copy in .claude/skills) or
+  // `plugin`. `retired` and `kept` are what the choice took back and what it
+  // left: on a dry run, what it would.
   const emitUserJson = (wr) => console.log(JSON.stringify({
     ok: true, schema: 1, scope: 'user', mode: 'install',
     tool: '@su-sws/synthetic-web-team',
     version: contentVersion,
-    warnings: versionWarning ? [versionWarning] : [],
+    warnings: [versionWarning, pluginWarning].filter(Boolean),
     root,
     source,
     written: Boolean(wr),
     editors: detected.map((e) => ({ id: e.id, label: e.label, evidence: e.evidence })),
+    plugin: {
+      id: plugin.id,
+      detected: plugin.detected,
+      delivery: viaPlugin ? 'plugin' : 'skills',
+      deliveryFrom,
+      reason: plugin.reason,
+      enabled: plugin.enabled,
+      version: plugin.version,
+      scope: plugin.scope,
+      registry: plugin.registry,
+      ...(plugin.found ? { found: plugin.found } : {}),
+      retired: (wr ?? retirePlan).retired,
+      kept: (wr ?? retirePlan).kept,
+    },
     counts: {
       files: userFiles.length,
       ...(wr ? {
@@ -412,12 +607,17 @@ if (mode === 'user') {
       } : {}),
     },
     files: wr ? wr.results : userFiles.map((x) => ({ path: x.path, status: 'planned' })),
-    conflicts: wr?.conflicts ?? [],
+    // An edited copy that choosing the plugin would leave behind is a conflict
+    // whether or not this run writes, so a dry run lists it too.
+    conflicts: wr?.conflicts ?? retirePlan.kept.map((k) => k.path),
     orphans: wr?.orphans ?? [],
     next: userNext,
     notes: [
       'Skills only. Nothing per-site is installed at user scope.',
       'Uninstall with `--remove`, which deletes only what the install record lists.',
+      ...(viaPlugin ? [
+        `Claude Code takes its skills from the sws plugin, so ${CLAUDE_SKILLS}/ under the home directory is not written. Any other tool that reads that directory loses its copy too: whether VS Code Copilot or Cline read it at user level has not been established. .agents/skills is written as always. \`install --no-claude-plugin\` switches back.`,
+      ] : []),
     ],
   }, null, 2));
 
@@ -429,7 +629,8 @@ if (mode === 'user') {
 
   if (interactive) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
-    const go = (await rl.question(`\n  Write these ${userFiles.length} files? ${D('[Y/n]')}: `)).trim().toLowerCase();
+    const alsoRemove = retirePlan.retired.length ? ` and remove ${retirePlan.retired.length} from ${CLAUDE_SKILLS}/` : '';
+    const go = (await rl.question(`\n  Write these ${userFiles.length} files${alsoRemove}? ${D('[Y/n]')}: `)).trim().toLowerCase();
     await rl.close();
     if (go && !go.startsWith('y')) {
       say('\n  Nothing written.\n');
@@ -437,24 +638,54 @@ if (mode === 'user') {
     }
   }
 
-  const wr = write(root, userFiles, { force: flags.force, version: contentVersion, scope: 'user' });
+  const wr = write(root, userFiles, { force: flags.force, version: contentVersion, scope: 'user', delivery });
 
-  if (wr.created === 0 && wr.updated === 0) {
+  // Copies kept in a directory that is no longer written are conflicts too, but
+  // not ones a newer version would resolve, so they get their own words below.
+  const keptPaths = new Set(wr.kept.map((k) => k.path));
+  const writeConflicts = wr.conflicts.filter((c) => !keptPaths.has(c));
+
+  if (wr.created === 0 && wr.updated === 0 && wr.retired.length === 0) {
     say(`\n  ${B('Already installed.')} ${wr.unchanged} skills, nothing to change.\n`);
   } else {
     const parts = [];
     if (wr.created) parts.push(`${wr.created} created`);
     if (wr.updated) parts.push(`${wr.updated} updated`);
     if (wr.unchanged) parts.push(`${wr.unchanged} unchanged`);
+    if (wr.retired.length) parts.push(`${wr.retired.length} removed from ${CLAUDE_SKILLS}/`);
     if (wr.conflicts.length) parts.push(`${wr.conflicts.length} left alone`);
     say(`\n  ${B('Done.')} ${parts.join(', ')}.\n`);
   }
 
-  if (wr.conflicts.length) {
+  if (wr.retired.length) {
+    say(`  ${B(`Removed ${wr.retired.length} skill(s) from ${CLAUDE_SKILLS}/.`)} ${D(pluginLive
+      ? 'Claude Code reads them from' : 'Claude Code will read them from')}`);
+    say(`  ${D(`the sws plugin ${pluginLive ? 'now' : 'once it is in place'}. Only copies this tool wrote and you had not`)}`);
+    say(`  ${D('edited were removed; every other skill in that directory is untouched.')}`);
+    say('');
+  }
+  if (wr.kept.length) {
+    const editedKept = wr.kept.filter((k) => k.reason !== 'symlink');
+    const linkedKept = wr.kept.filter((k) => k.reason === 'symlink');
+    if (editedKept.length) {
+      say(`  ${B(`Kept in ${CLAUDE_SKILLS}/ because you edited them:`)}`);
+      for (const k of editedKept) say(`    ${k.path}`);
+      say(`  ${D('Your edit is your work. Claude Code lists each of these beside the')}`);
+      say(`  ${D("plugin's copy until it is gone. Re-run with --force to remove them too.")}`);
+    }
+    if (linkedKept.length) {
+      say(`  ${B(`Kept in ${CLAUDE_SKILLS}/ because they are symbolic links:`)}`);
+      for (const k of linkedKept) say(`    ${k.path}`);
+      say(`  ${D('A link is never removed, with or without --force.')}`);
+    }
+    say('');
+  }
+
+  if (writeConflicts.length) {
     // A link is never written through, and --force does not change that, so it
     // must not be listed as an edit that --force would discard.
     const linked = new Set(wr.results.filter((r) => r.reason === 'symlink').map((r) => r.path));
-    const edited = wr.conflicts.filter((c) => !linked.has(c));
+    const edited = writeConflicts.filter((c) => !linked.has(c));
     if (edited.length) {
       say(`  ${B('Left alone because you edited them:')}`);
       for (const c of edited) say(`    ${c}`);
@@ -471,7 +702,25 @@ if (mode === 'user') {
   say(`  ${B('Next')}`);
   say(`    1. Open a Stanford project and ask your agent to run the sws-install skill,`);
   say(`       ${D('or: npx @su-sws/synthetic-web-team init  (new site)  /  add .  (existing)')}`);
-  say(`    2. ${D('Optional MCP server: ' + userNext[userNext.length - 1].command)}`);
+  say(`    2. ${D('Optional MCP server: ' + mcpStep.command)}`);
+  if (pluginStep) {
+    // The same step next[] carries, in a sentence. The install is two commands,
+    // so they are printed one to a line rather than joined.
+    const lines = pluginStep.command === PLUGIN_INSTALL ? CLAUDE_PLUGIN.install : [pluginStep.command];
+    const lead = {
+      'optional-plugin': D('Optional Claude Code plugin, with the same skills and reviewers on top:'),
+      'install-plugin': 'Install the Claude Code plugin. Claude Code has no SWS skills until then:',
+      'enable-plugin': 'Enable the Claude Code plugin. Claude Code has no SWS skills until then:',
+      'retire-duplicate-skills': 'Claude Code lists every skill twice. To leave it the plugin\'s copy:',
+      'check-plugin': D('Find out whether the Claude Code plugin is installed:'),
+    }[pluginStep.kind];
+    const dim = pluginStep.kind === 'optional-plugin' || pluginStep.kind === 'check-plugin' ? D : (x) => x;
+    say(`    3. ${lead}`);
+    for (const l of lines) say(`         ${dim(l)}`);
+    if (pluginStep.kind === 'optional-plugin') {
+      say(`       ${D("Then 'install --claude-plugin', so Claude Code lists each skill once.")}`);
+    }
+  }
   say('');
   say(`  ${D('To uninstall:  npx @su-sws/synthetic-web-team install --remove')}`);
   say(`  ${D('It removes only the files this install recorded, so anything else in')}`);
@@ -568,6 +817,18 @@ if (!chosen.length) {
   say(`  ${D('and the skills come from the once-per-machine install.')}`);
 }
 
+// The Claude Code plugin, seen from a project: whether it is there, and one
+// optional pointer at it when it is not. A project install writes no skills, so
+// there is no copy to reconcile here and nothing else to say. The pointer is
+// for the root layout only. A contained project asked for nothing outside
+// .sws/, and that includes advice about the rest of someone's machine.
+const claudePlugin = detectClaudePlugin();
+//
+// Only when it is plainly absent. Installed for one project reads as `false`
+// too, and that project may be this one, so that case gets no pointer either.
+const pointAtPlugin = !contained && chosen.some((e) => e.id === 'claude-code')
+  && claudePlugin.detected === false && claudePlugin.reason !== 'project-scope';
+
 // --- the machine-readable result --------------------------------------------
 //
 // One JSON document on stdout, defined once and used by both the dry-run and the
@@ -634,6 +895,12 @@ function emitJson({ written, write: wr }) {
       why: `An MCP server for these standards was added to your client config. It is a second entry point, never a requirement: sws_get_standard, sws_footer_html, sws_check, sws_decanter_token, sws_scaffold. Everything it exposes is also a file under ${STANDARDS_DIR}/. It was added next to any servers you already had. Remove the entry if you do not want it, and later updates will leave it out.`,
     });
   }
+  if (pointAtPlugin) {
+    next.push({
+      kind: 'optional-plugin', command: PLUGIN_INSTALL,
+      why: 'The Claude Code plugin. Optional, never required: this project works without it, because the contract and the standards are already here. It carries the skills, plus read-only reviewers, entry points for starting, reviewing and shipping a site, and advisory checks that never block. It changes the person\'s Claude Code setup, so ask before running it; this tool never runs it. If the skills are also installed in ~/.claude/skills, run `install --claude-plugin` afterwards so Claude Code lists each one once.',
+    });
+  }
   // `npx sws` has to resolve to node_modules/.bin/sws. Unscoped `sws` on the
   // public registry is an unrelated package, so this step is what makes the
   // verify step below run OUR CLI rather than a stranger's.
@@ -675,6 +942,20 @@ function emitJson({ written, write: wr }) {
     tier: { tier: tier.tier, because: tier.because, adds: tier.adds },
     answers,
     editors: chosen.map((e) => ({ id: e.id, label: e.label, emits: e.emits })),
+    // The same field `install` reports, without `retired` and `kept`: a project
+    // install never touches a skills directory. `delivery` is read from the
+    // per-machine install record, which is where that choice is kept.
+    plugin: {
+      id: claudePlugin.id,
+      detected: claudePlugin.detected,
+      delivery: readDelivery(homedir()) ? 'plugin' : 'skills',
+      reason: claudePlugin.reason,
+      enabled: claudePlugin.enabled,
+      version: claudePlugin.version,
+      scope: claudePlugin.scope,
+      registry: claudePlugin.registry,
+      ...(claudePlugin.found ? { found: claudePlugin.found } : {}),
+    },
     counts: {
       files: files.length,
       skills: skillCount,
@@ -892,6 +1173,12 @@ if (depResult.status === 'added' || depResult.status === 'present') {
 say(`    ${step()}. Check it:  npx sws doctor`);
 say(`    ${step()}. Fill in the blanks in .sws/manifest.yml: owners, Siteimprove, ODA review.`);
 say('');
+if (pointAtPlugin) {
+  say(`  ${D('Optional, for Claude Code: the sws plugin adds reviewers, entry points and')}`);
+  say(`  ${D('advisory checks to the same skills. This project works without it.')}`);
+  for (const c of CLAUDE_PLUGIN.install) say(`    ${D(c)}`);
+  say('');
+}
 say(`  ${D('Everything is advisory. The only thing that fails a build is a committed')}`);
 say(`  ${D('credential. If something cannot be fixed now, record it in')}`);
 say(`  ${D('.sws/acknowledged.yml with a reason and a review date.')}`);

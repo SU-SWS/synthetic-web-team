@@ -41,6 +41,8 @@ manager. Use the `sws-preflight` skill, or just:
 npx sws preflight        # then install what it names, then run it again
 ```
 
+Run `npm install` first: unscoped `sws` on the registry is an unrelated package.
+
 It reports what is missing and why it matters, and deliberately does not say how
 to install it — that is yours, because you know the platform. **Re-run it after
 installing.** An installer that exited 0 without putting the binary on `PATH` is

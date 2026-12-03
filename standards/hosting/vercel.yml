@@ -172,6 +172,7 @@ gotchas:
 provisioning:
   prerequisite:
     run: |
+      npm install              # first: unscoped `sws` on the registry is an unrelated package
       npx sws preflight        # then install what it names, then run it again
     needs: >
       git, mandatory regardless of host. The Vercel CLI (`vercel-cli`, binary

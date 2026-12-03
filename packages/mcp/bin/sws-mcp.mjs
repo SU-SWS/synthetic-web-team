@@ -18,7 +18,10 @@ if (args.includes('--help') || args.includes('-h')) {
 
   --root <dir>       Default project directory for sws_check and sws_scaffold.
                      Defaults to the working directory.
-  --standards <dir>  Standards directory. Defaults to the copy bundled in @su-sws/synthetic-web-team.
+  --standards <dir>  Standards directory. Defaults to the project's own copy,
+                     .sws/standards under --root, when it has one, and
+                     otherwise to the copy in @su-sws/synthetic-web-team.
+                     That is the order the sws CLI uses.
 
   Add to an MCP client config:
 
@@ -33,7 +36,7 @@ if (args.includes('--help') || args.includes('-h')) {
 
 const { server, index, contentRoot } = build({
   root: flag('--root') ?? process.cwd(),
-  standards: flag('--standards') ?? undefined,
+  standards: flag('--standards'),
 });
 
 if (!index.length) {

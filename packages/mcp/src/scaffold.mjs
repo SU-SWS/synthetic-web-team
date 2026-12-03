@@ -12,23 +12,15 @@
 
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { wizardPath } from './locate.mjs';
 
 const ok = (text) => ({ content: [{ type: 'text', text }] });
 const problem = (text) => ({ content: [{ type: 'text', text }], isError: true });
 
-function wizardPath() {
-  try {
-    return createRequire(import.meta.url).resolve('@su-sws/wizard/bin/wizard.mjs');
-  } catch {
-    const guess = new URL('../../wizard/bin/wizard.mjs', import.meta.url).pathname;
-    return existsSync(guess) ? guess : null;
-  }
-}
-
 export function scaffold(defaultRoot, { path, answers, editors, write = false, mode = 'new' } = {}) {
+  // The wizard ships inside @su-sws/synthetic-web-team. See locate.mjs.
   const bin = wizardPath();
-  if (!bin) return problem('Could not locate the wizard. Install @su-sws/synthetic-web-team.');
+  if (!bin) return problem('Could not locate the wizard. Install @su-sws/synthetic-web-team next to this server.');
 
   const root = path || defaultRoot;
   if (!existsSync(root)) return problem(`Path does not exist: ${root}`);
@@ -47,7 +39,7 @@ export function scaffold(defaultRoot, { path, answers, editors, write = false, m
 
   let out;
   try {
-    out = execFileSync('node', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+    out = execFileSync(process.execPath, args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
   } catch (err) {
     // Exit 2 is bad input and still prints JSON on stdout, so prefer that to the
     // exception message.

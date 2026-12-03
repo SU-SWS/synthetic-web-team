@@ -6,7 +6,7 @@ description: Hosting and infrastructure decisions for a Stanford site. Use when 
 # Infrastructure
 
 **Status: stub. Full role lands in v2 with Drupal and Acquia.** v1 covers GitHub
-Pages and Netlify, both of which are in `sws-deploy`.
+Pages, Netlify, and Vercel, all of which are in `sws-deploy`.
 
 ## The hosting decision, honestly
 
@@ -16,8 +16,8 @@ Ordered by how much you take on:
 |---|---|---|
 | **Stanford Sites** | Content only | A unit with no developer. Free, already compliant, someone else patches it. Recommend this more often than feels natural |
 | **GitHub Pages** | Build and content | Static site, one environment, no server-side needs. Free |
-| **Netlify** | Build, functions, config | Where SWS actually runs. Functions, blobs, edge functions, CSP nonces, Vault-backed env vars, per-PR previews |
-| **Vercel** | Same as Netlify | Appears once across eleven SWS repos. Choosing it means leaving the platform everyone else uses |
+| **Netlify** | Build, functions, config | One of the two hosts SWS runs, in the Storyblok family. Functions, blobs, edge functions, CSP nonces, Vault-backed env vars, per-PR previews |
+| **Vercel** | Same as Netlify | The other host SWS runs, in the decoupled Drupal family. Neither is the house default: start from whichever the unit already administers |
 | **Acquia** | Drupal application | Enterprise Drupal. v2 territory |
 | **Self-hosted** | Everything, including MinSec server obligations | Almost never the right answer for a website |
 

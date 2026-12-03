@@ -16,6 +16,8 @@
 //                 contract asks for. Only preferences can be diverged from.
 //   not_applicable  excluded from the total entirely.
 
+import { briefText } from './brief.mjs';
+
 // Grouping is by what the reader can DO, not by policy chapter. Note every
 // test requires a non-passing state: a blocking check that PASSES is not a
 // blocking finding, and an earlier version of this listed `minweb.no-secrets`
@@ -149,13 +151,30 @@ export function renderMarkdown({ findings, sc, recipe, blocking }) {
   return L.join('\n');
 }
 
+/** Findings counted by state, in the order every machine format prints them. */
+export const countsByState = (findings) =>
+  ['pass', 'fail', 'unknown', 'acknowledged', 'diverged', 'not_applicable']
+    .reduce((a, s) => ({ ...a, [s]: findings.filter((f) => f.state === s).length }), {});
+
 export function renderJson({ findings, sc, recipe, blocking }) {
   return JSON.stringify({
     recipe, score: sc, blocking: blocking.map((b) => b.id),
-    counts: ['pass', 'fail', 'unknown', 'acknowledged', 'diverged', 'not_applicable']
-      .reduce((a, s) => ({ ...a, [s]: findings.filter((f) => f.state === s).length }), {}),
+    counts: countsByState(findings),
     findings,
   }, null, 2);
+}
+
+/**
+ * The brief format: one line of JSON, a few kilobytes at most, for a reader
+ * that has to act on the report rather than read all of it. Same findings,
+ * score and counts as renderJson; what it adds is selection and order. The
+ * shape and its size ceiling are in brief.mjs.
+ *
+ * Takes the payload the other renderers take, plus `command`, `criteria` (a
+ * Map of criterion by id) and `facts` about the project that are not findings.
+ */
+export function renderBrief(payload) {
+  return briefText({ ...payload, counts: countsByState(payload.findings) });
 }
 
 // ---------------------------------------------------------------------------

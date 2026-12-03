@@ -130,6 +130,7 @@ provisioning:
   # ---------------------------------------------------------------------------
   prerequisite:
     run: |
+      npm install              # first: unscoped `sws` on the registry is an unrelated package
       npx sws preflight        # then install what it names, then run it again
     needs: >
       git and the gh CLI. Both appear in requirements.yml with their detection

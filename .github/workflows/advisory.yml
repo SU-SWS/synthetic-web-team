@@ -156,6 +156,23 @@ jobs:
       - name: The contained layout stays in .sws/
         run: node scripts/validate-contained.mjs
 
+      # The compact report an agent reads in a loop. It must stay small, keep
+      # its keys, and exit exactly as --format json does.
+      - name: The brief format stays small and stable
+        run: node scripts/validate-brief.mjs
+
+      # The contract tells agents to run this, so it has to answer honestly.
+      - name: prior-art find searches the shipped catalog
+        run: node scripts/validate-prior-art.mjs
+
+      # `claude plugin validate` passes an agent the manifest does not load, a
+      # hook that blocks or holds the session, a plugin version a release did
+      # not move, and policy copied into an adapter file. This asserts each of
+      # those and runs the hook scripts the way Claude Code does. It needs no
+      # claude binary, and skips that part where there is none, as here.
+      - name: The Claude Code plugin is wiring, not knowledge
+        run: node scripts/validate-plugin.mjs
+
       # Packing is the only way to learn that a `files` list is wrong or that
       # @su-sws/standards' prepack stopped staging content -- and both fail
       # silently right up until someone publishes. So pack for real, then assert
@@ -206,7 +223,7 @@ jobs:
           }
 
           const mcp = list(tgz("./packages/mcp/"));
-          for (const m of ["bin/sws-mcp.mjs","src/server.mjs","src/tools.mjs","src/scaffold.mjs"]) {
+          for (const m of ["bin/sws-mcp.mjs","src/server.mjs","src/tools.mjs","src/scaffold.mjs","src/locate.mjs"]) {
             if (!mcp.includes(m)) { console.log(`::error::mcp tarball missing ${m}`); bad++; }
           }
 

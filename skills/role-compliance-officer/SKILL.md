@@ -12,7 +12,7 @@ procurement review depth.
 
 ## What already works
 
-- **47 acceptance criteria** for `astro-static`, machine-checkable, in
+- **The acceptance criteria** for `astro-static`, machine-checkable, in
   `standards/recipes/astro-static/acceptance.yml`.
 - **A risk acceptance register** at `.sws/acknowledged.yml`, with reason,
   attribution, date, and `review_by`. This is deliberately the same shape a

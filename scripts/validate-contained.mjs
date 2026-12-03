@@ -9,9 +9,9 @@
 // remembers it, so a plain `add .` keeps it. The test that matters most is the
 // byte-for-byte comparison of every file outside .sws/.
 
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, statSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, readdirSync, statSync, existsSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname, resolve, relative } from 'node:path';
+import { join, dirname, resolve, relative, delimiter } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const WIZARD = resolve('packages/wizard/bin/wizard.mjs');
@@ -147,6 +147,102 @@ scenario('a layout that does not exist is bad input');
   const u = spawnSync('node', [WIZARD, 'install', home, '--layout', 'contained', '--json', '--source', SOURCE], { encoding: 'utf8' });
   check(u.status === 2, `--layout with install is bad input too (got ${u.status})`);
 }
+
+// ---------------------------------------------------------------------------
+// The Claude Code plugin, seen from a contained project.
+//
+// In the root layout `add .` may point at the plugin once, as an option. A
+// contained project asked for nothing outside .sws/, so it gets no such step
+// and no prose about it, whatever the machine has installed. The homes below
+// are fake: HOME points under the OS temp dir and the Claude config variables
+// are cleared, so the real ~/.claude and ~/.sws are never read. A stand-in
+// `claude` first on PATH logs any call, because nothing here may run one.
+const PLUGIN_KINDS = ['optional-plugin', 'install-plugin', 'enable-plugin', 'retire-duplicate-skills', 'check-plugin'];
+const TMP = tmpdir();
+const shim = mkdtempSync(join(TMP, 'sws-shim-'));
+scratch.push(shim);
+const shimLog = join(shim, 'claude-was-run.log');
+writeFileSync(join(shim, 'claude'), `#!/bin/sh\necho "$@" >> "${shimLog}"\n`);
+chmodSync(join(shim, 'claude'), 0o755);
+
+function fakeHome(registry) {
+  const home = mkdtempSync(join(TMP, 'sws-home-'));
+  scratch.push(home);
+  mkdirSync(join(home, '.claude', 'plugins'), { recursive: true });
+  writeFileSync(join(home, '.claude', 'settings.json'), `${JSON.stringify({ enabledPlugins: { 'sws@su-sws': true } })}\n`);
+  if (registry !== undefined) writeFileSync(join(home, '.claude', 'plugins', 'installed_plugins.json'), registry);
+  return home;
+}
+function wizardAt(home, root, args) {
+  if (!home.startsWith(TMP)) throw new Error(`refusing to use a home outside the temp dir: ${home}`);
+  const env = { ...process.env, HOME: home, USERPROFILE: home, PATH: `${shim}${delimiter}${process.env.PATH}` };
+  delete env.CLAUDE_CONFIG_DIR;
+  delete env.CLAUDE_CODE_PLUGIN_CACHE_DIR;
+  const r = spawnSync(process.execPath, [WIZARD, 'add', '.', '--json', '--source', SOURCE, ...args], { cwd: root, encoding: 'utf8', env });
+  let json = null;
+  try { json = JSON.parse(r.stdout); } catch { /* reported by the caller */ }
+  return { exit: r.status, json, stderr: r.stderr };
+}
+// Every file under a directory, with its contents.
+function tree(dir) {
+  const out = {};
+  (function walk(d) {
+    for (const n of readdirSync(d).sort()) {
+      const p = join(d, n);
+      if (statSync(p).isDirectory()) walk(p);
+      else out[relative(dir, p)] = readFileSync(p, 'utf8');
+    }
+  })(dir);
+  return out;
+}
+const LISTED = JSON.stringify({ version: 2, plugins: { 'sws@su-sws': [{ scope: 'user', version: '9.9.9' }] } });
+const STATES = {
+  'the plugin not installed': [undefined, false],
+  'the plugin installed': [LISTED, true],
+  'a plugin registry that cannot be read': ['{ not json', 'unknown'],
+};
+
+scenario('the contained layout says nothing about the Claude Code plugin');
+for (const [name, [registry, detected]] of Object.entries(STATES)) {
+  const home = fakeHome(registry);
+  const homeBefore = tree(home);
+  const root = repo();
+  const before = outside(root);
+  const r = wizardAt(home, root, ['--layout', 'contained', '--editors', 'claude-code,cursor']);
+  const steps = (r.json?.next ?? []).filter((n) => PLUGIN_KINDS.includes(n.kind));
+  check(r.exit === 0 && r.json?.layout === 'contained' && steps.length === 0,
+    `${name}: no plugin step in next[] (${steps.map((s) => s.kind).join(', ') || 'none'})`);
+  check(!/plugin/i.test(r.stderr), `${name}: and none in the prose`);
+  check(r.json?.plugin?.detected === detected, `${name}: the result still reports what it found (${r.json?.plugin?.detected})`);
+  check(same(outside(root), before), `${name}: every file outside .sws/ is byte-for-byte unchanged, and none is added`);
+  check(same(tree(home), homeBefore), `${name}: nothing is written in the home directory or the Claude config directory`);
+}
+
+scenario('the root layout, on the same machines, is where the plugin is mentioned');
+{
+  const kindsFor = (registry) => {
+    const r = wizardAt(fakeHome(registry), repo(), ['--editors', 'claude-code']);
+    return (r.json?.next ?? []).filter((n) => PLUGIN_KINDS.includes(n.kind)).map((n) => n.kind).join();
+  };
+  check(kindsFor(undefined) === 'optional-plugin', `not installed: one optional-plugin step (${kindsFor(undefined) || 'none'})`);
+  check(kindsFor(LISTED) === '', 'installed: nothing to add');
+  check(kindsFor('{ not json') === '', 'could not tell: nothing, rather than a guess');
+}
+
+scenario('--claude-plugin belongs to install, in either layout');
+{
+  for (const flag of ['--claude-plugin', '--no-claude-plugin']) {
+    for (const layout of ['contained', 'root']) {
+      const root = repo();
+      const before = outside(root);
+      const r = wizardAt(fakeHome(), root, ['--layout', layout, flag]);
+      check(r.exit === 2 && r.json?.ok === false && same(outside(root), before) && !existsSync(join(root, '.sws')),
+        `add --layout ${layout} ${flag}: exit 2, nothing written (got ${r.exit})`);
+    }
+  }
+}
+
+check(!existsSync(shimLog), 'the wizard never ran a claude command');
 
 for (const d of scratch) rmSync(d, { recursive: true, force: true });
 console.log(`\n${passes} passed, ${failures} failed`);

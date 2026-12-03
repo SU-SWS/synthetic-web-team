@@ -1,0 +1,32 @@
+{
+  "description": "Advisory only. These hooks add context for the model and never block: every handler exits 0 and prints at most hookSpecificOutput.additionalContext. Set SWS_HARNESS_HOOKS=off to silence them.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/session-start.mjs"], "timeout": 8 }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "if": "Bash(npm run build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(yarn*build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(pnpm*build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(*astro build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(*next build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(*jekyll build*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 },
+          { "type": "command", "if": "Bash(quarto render*)", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs"], "timeout": 10 }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          { "type": "command", "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/adapters/claude/hooks/post-edit.mjs"], "timeout": 5 }
+        ]
+      }
+    ]
+  }
+}
