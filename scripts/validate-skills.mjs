@@ -29,14 +29,21 @@ for (const dir of dirs.sort()) {
 
   // Deliberately a minimal parser: only two keys are portable, so anything
   // more complex than "key: value" is itself the problem.
+  //
+  // A top-level key is whatever sits before the first colon on an unindented
+  // line, whatever it is spelled with. Matching only [a-z-]+ here skipped
+  // `when_to_use`, `allowedTools` and `x1` without recording them, so the
+  // two-key check below never saw them. An unindented line that is not
+  // "key: value" at all (a comment, a list item) fails for the same reason.
   const fm = {};
   for (const line of m[1].split('\n')) {
-    const kv = line.match(/^([a-z-]+):\s*(.*)$/);
-    if (kv) fm[kv[1]] = kv[2].trim();
+    const kv = line.match(/^([^\s:][^:]*?)\s*:(?:\s+(.*))?$/);
+    if (kv) fm[kv[1]] = (kv[2] ?? '').trim();
     else if (/^\s+\S/.test(line) && Object.keys(fm).length) {
       const last = Object.keys(fm).pop();
       fm[last] += ' ' + line.trim();
     }
+    else if (line.trim()) fail(`${dir}: frontmatter line is not "key: value": ${line.trim()}`);
   }
 
   const body = m[2];

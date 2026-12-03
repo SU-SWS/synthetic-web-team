@@ -216,9 +216,12 @@ sunset plan on any campaign or event site.
 ## A note on making git invisible
 
 For units with non-technical editors, the two paths that work are the **GitHub
-web UI** (edit, commit to `main`, site updates) and a **CMS** where publishing
-fires a webhook and the editor never touches GitHub at all.
+web UI** (edit, commit to `main`, site updates) and **Stanford Sites**, where
+someone else maintains the site. A **CMS** where publishing fires a webhook and
+the editor never touches GitHub at all is out of scope for this package right
+now, not forbidden (`standards/scope.md`).
 
-If the site has content editors who are not developers, raise the CMS path early.
-It changes who can maintain the site, which outlasts every technical decision in
-this document.
+If the site has content editors who are not developers, raise this early, and if
+they need a CMS, say plainly that this package does not cover it yet. It changes
+who can maintain the site, which outlasts every technical decision in this
+document.

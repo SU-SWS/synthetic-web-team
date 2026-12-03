@@ -35,7 +35,7 @@ Every page, in this order:
 
 1. Skip navigation link. The only thing permitted above the Identity Bar.
 2. **Stanford Identity Bar.** Nothing above it but the skip link, and it has a
-   **fixed height** — roughly 29px, from `pt-5 pb-1` and a `text-20` logo. Use
+   **fixed height** — roughly 31px, from `pt-5 pb-1` and a `text-20` logo. Use
    `standards/fragments/identity-bar.yml` verbatim rather than styling your own;
    `logo` is the correct font mechanism, not `font-serif`. **The Stanford
    ligature font must be loaded** — Decanter 8 ships no font assets, so without

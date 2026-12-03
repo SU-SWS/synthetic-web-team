@@ -108,7 +108,7 @@ unit loses years of accumulated search equity in an afternoon.
 On GitHub Pages, redirects are a real constraint: static hosting has no
 server-side redirect layer, so you get meta-refresh or JS shims, both of which
 are worse for accessibility and search. If a migration involves substantial
-redirects, that is a reason to deploy to Netlify. Say so early rather than
+redirects, that is a reason to deploy to Netlify or Vercel. Say so early rather than
 discovering it at launch.
 
 ## Search, when the site needs it

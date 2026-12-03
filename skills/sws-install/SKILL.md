@@ -20,7 +20,7 @@ npx @su-sws/synthetic-web-team add .    # a project that already exists
 Run it in the repository root. **Pick deliberately:** `init` hands back a recipe
 to follow afterwards, `add` assumes there is already a site and leaves the source
 alone. There is no default — running with no command prints help and writes
-nothing, so a wrong guess cannot put 46 files in the wrong directory.
+nothing, so a wrong guess cannot put dozens of files in the wrong directory.
 
 Every flag is optional. With a terminal attached each one interviews the person;
 without one it runs to completion and reports.

@@ -40,6 +40,8 @@ the order, the questions, and the judgment.
 npx sws preflight        # then install what it names, then run it again
 ```
 
+Run `npm install` first: unscoped `sws` on the registry is an unrelated package.
+
 **The Netlify CLI is optional here**, unlike `gh` for GitHub Pages —
 `standards/stack/requirements.yml` marks it `optional: true` because Netlify
 deploys from its git integration, not from the CLI. Install it anyway for local

@@ -9,8 +9,10 @@ description: End-to-end development across front end and back end on a Stanford 
 in v1 and covers the client layer completely. The server-side half is
 `role-backend-developer`, which is a stub until v2.
 
-For most SWS unit sites the front-end role plus a CMS is the whole job, so start
-there and only come back here if there is genuinely server-side work.
+For most SWS unit sites the front-end role is the whole job, with content
+authored in the repo, so start there and only come back here if there is
+genuinely server-side work. A CMS is out of scope for this package right now,
+not forbidden (`standards/scope.md`).
 
 ## Use the specific roles instead
 
@@ -48,7 +50,7 @@ scanning. A static site has almost none of this. A Node service has a lot.
 ## Practical advice for one person owning everything
 
 Keep the surface small on purpose. The most maintainable Stanford site is a static
-build from a CMS, deployed on push, with no server you own. Every deviation from
+build from content in the repo, deployed on push, with no server you own. Every deviation from
 that should be a decision you can defend in eighteen months when you have
 forgotten the context.
 

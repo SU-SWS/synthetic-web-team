@@ -48,7 +48,7 @@ divergences:
     cost_accepted: >
       Static export forfeits redirects, headers, and image optimization
     date: 2026-08-11
-    by: sheamck@stanford.edu
+    by: you@stanford.edu
 ```
 
 The record is what lets the next person understand the project. When the choice
@@ -62,7 +62,7 @@ from the nag to a "Divergences" section, with the reason beside it:
     cost_accepted: A licence to renew, and a token every install needs
     checks: [security.no-fontawesome-pro]
     date: 2026-11-09
-    by: sheamck@stanford.edu
+    by: you@stanford.edu
 ```
 
 `checks:` covers preferences only: criteria with `policy: patterns` or no
