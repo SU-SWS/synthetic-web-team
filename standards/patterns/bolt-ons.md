@@ -24,7 +24,7 @@ office, stop.
 | **Scheduled data pulls** | Credentials live in Actions secrets, never in the repo. This is the one blocking check | TBD |
 | **Analytics** | **Siteimprove registration is required. Google Analytics is not.** Analytics is a privacy choice | Siteimprove (required, not a bolt-on choice) |
 | **Maps** | Third-party content: ask for a VPAT per `standards/policy/procurement.md` | TBD |
-| **Access control** | A tier change. See the `role-identity-engineer` stub and `standards/policy/identity.md` | TBD |
+| **Access control** | A tier change. See `role-identity-engineer` and `standards/policy/identity.md` | TBD |
 
 ## A scope collision to settle first
 

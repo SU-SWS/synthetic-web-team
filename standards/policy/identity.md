@@ -10,7 +10,7 @@ reviewed: 2026-09-01
 because improvising Stanford authentication is one of the few places where
 getting it wrong has consequences beyond a bad website.
 
-The full role lands in v2. Read this before writing any auth code.
+`role-identity-engineer` is how to apply it. Read this before writing any auth code.
 
 ## "Add a login" is a tier change, not a feature
 
