@@ -1,7 +1,9 @@
 # Two-part install: user scope and project scope
 
 **Status:** built 2026-09-08. Two deviations from this plan and two bugs found
-on the way, all recorded under [As built](#as-built). Not yet published.
+on the way, all recorded under [As built](#as-built). Now published to npm.
+A second Part 1 for Claude Code was added on 2 December 2026, also under
+[As built](#as-built).
 
 Today one command writes **104 files into a project**, and 58 of them are skill
 files that are byte-identical in every repo a person will ever work in. This
@@ -372,6 +374,37 @@ individual tool reads at user level. Recorded in `skill-paths.md`.
 
 Those 584 foreign skills are also why the "only touch what the record lists" rule
 is load-bearing rather than theoretical.
+
+### Later: a second Part 1 for Claude Code (2 December 2026)
+
+Claude Code can take Part 1 from the optional `sws` plugin instead of
+`~/.claude/skills/`. The plugin reads `skills/` in place from Claude Code's own
+copy of this repository and adds entry points, reviewers and advisory hooks; its
+design is in [`claude-harness.md`](claude-harness.md).
+
+What changed:
+
+- `install --claude-plugin` writes `~/.agents/skills/` only, and removes the
+  `~/.claude/skills/` copies its record lists that were not edited, so Claude
+  Code does not list every skill twice. The choice is stored as `delivery` in
+  `~/.sws/installed.json`; `install --no-claude-plugin` switches back. Without
+  either flag, `install` behaves as before.
+- Every `--json` result carries a `plugin` field saying whether the plugin was
+  found, read from Claude Code's own plugin record without running anything.
+  The plugin commands appear in `next[]` as steps to ask about; the installer
+  never runs them.
+
+What did not change:
+
+- **Part 2 is the same, and still required.** The plugin writes nothing into a
+  project. The contract, the standards and the per-site record still come from
+  `init` and `add .`, and CI still reads only those.
+- **Decision 5 holds.** A plugin install is also a copy on the person's
+  machine, made by Claude Code rather than by this tool.
+- **No skills compiler.** The plugin reads the same files; nothing is
+  generated or translated.
+- **Uninstalling is still per path.** `install --remove` removes what the record
+  lists, and the plugin has its own exit, `claude plugin uninstall sws@su-sws`.
 
 ## Acceptance criteria
 

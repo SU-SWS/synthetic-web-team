@@ -23,18 +23,19 @@ Early. The plan is complete and reviewed; the implementation is partway through.
 | `astro-ssr` recipe | Written, extends `astro-static`. **Not executed**, and no SWS Astro project runs SSR, so its hosting half is reasoned rather than copied |
 | `next-ssr` recipe | Written, extends `astro-static`. Renamed from `next-netlify` on 2026-09-03. Not yet executed end to end |
 | Hosting profiles | **New.** `standards/hosting/`: a capability contract plus GitHub Pages, Netlify, and Vercel |
-| Shared skills | **8 of 8 done**, including `sws-github` (provisions a repo and Pages deploy through `gh`) and `sws-preflight` (is this machine equipped?) |
+| Shared skills | **12 of 12 done**, including `sws-github` (provisions a repo and Pages deploy through `gh`), `sws-preflight` (is this machine equipped?) and `sws-code-review` |
 | Role skills | **8 of 8 built, 11 of 11 stubs.** 31 skills total, all validated |
 | Documentation site | **Working.** [`site/`](site/), built by our own recipe, scores 100/100 with zero failures |
-| `sws` CLI | **Working.** `preflight` reports whether the machine has the tools to build at all. `doctor` and `check` run 13 check modules against 68 criteria. `sws a11y` runs axe and an interactive-state audit — hover and focus measured with a real mouse and a real Tab key — and `sws perf` measures a byte budget, all in real Chromium |
+| `sws` CLI | **Working.** `preflight` reports whether the machine has the tools to build at all. `doctor` and `check` run 13 check modules against 68 criteria. `sws a11y` runs axe and an interactive-state audit — hover and focus measured with a real mouse and a real Tab key — and `sws perf` measures a byte budget, all in real Chromium. `--format brief` prints the report as one line of JSON for an agent working in a loop, `--no-history` leaves the score history alone, and `prior-art find` searches the catalog of existing SWS work. Those three are newer than the published 0.2.7 and reach npm with the next release |
 | Report delivery | **Working.** PR comment and a persistent "Site health" issue, both updated in place. Score trend, sparkline, HTML artifact, README badge |
-| Install wizard | **Working, agent-first, two-part.** `user` scope installs the skills into your tools once per machine and is removable; project scope merges the contract into `AGENTS.md` and puts the standards and the per-site record under `.sws/`. Non-interactive by default off a TTY, `--json` result with machine-readable next steps, `--answers` input, idempotent re-runs that preserve project state |
+| Install wizard | **Working, agent-first, two-part.** `user` scope installs the skills into your tools once per machine and is removable; project scope merges the contract into `AGENTS.md` and puts the standards and the per-site record under `.sws/`. Non-interactive by default off a TTY, `--json` result with machine-readable next steps, `--answers` input, idempotent re-runs that preserve project state. `install --claude-plugin` steps aside for the Claude Code plugin so no skill is listed twice |
 | Copy-a-prompt install | **Working.** Five prompts on the site — install into your editor, start a new site, add to an existing project, review, update — each carrying an `npx` route and a `git clone` fallback |
-| Publishable packages | **Working, not yet published.** Two packages — `@su-sws/synthetic-web-team` and `@su-sws/synthetic-web-team-mcp` — verified by installing the tarballs into a clean project with no repository present |
+| Published packages | **On npm.** Two packages, `@su-sws/synthetic-web-team` and `@su-sws/synthetic-web-team-mcp`, released together on every push to `main` and verified by installing the tarballs into a clean project with no repository present |
+| Claude Code plugin | **Built.** Optional, for Claude Code only: the same 31 skills plus five entry points, five read-only reviewers, advisory hooks and the MCP server, in [`adapters/claude/`](adapters/claude/). Installs from this repository's default branch. Design in [`docs/claude-harness.md`](docs/claude-harness.md) |
 | Updates | **Working.** Re-install is the update: project state preserved, local edits reported as conflicts rather than overwritten, stale files reported not deleted, staleness nag in `sws doctor` |
 | Recipe canary | **Deliberately deferred**, 2026-09-01. Not in production, so nobody is exposed to upstream drift yet. Revisit before the first pilot |
 | Standards freshness CI | Planned, and the priority ahead of the canary. Keeps policy, prior art, and sourced facts from going stale |
-| MCP server | **Working.** [`packages/mcp/`](packages/mcp/). 5 tools, 26 resources, verified over the real stdio protocol |
+| MCP server | **Working.** [`packages/mcp/`](packages/mcp/). 5 tools, 26 resources, verified over the real stdio protocol. In the published 0.2.7, `sws_check` and `sws_scaffold` fail outside this repository; the fix is in this repository and ships with the next release |
 
 End to end, verified: `synthetic-web-team` installs, an agent follows the recipe, then `npm run build && sws a11y && sws perf && sws check` reports **100/100 with zero automated failures** — 52 criteria passing, none to fix, 8 unchecked. axe runs in real Chromium against every built route and finds 0 violations at WCAG 2.1 AA; the byte budget passes at 154 KB of 800. **Every one of the 8 unchecked items is genuinely unautomatable** — the manual WCAG checklist, ODA review, subdomain approval, MFA attestation, the DRA question — and each says so with a reason rather than being quietly dropped.
 
@@ -108,6 +109,90 @@ your own `AGENTS.md` at it, and `next[]` says so. Add the devDependency yourself
 if you want `npx sws`. The install record remembers the layout, so a plain
 `add .` updates it in place, and `--layout root` switches back.
 
+### Claude Code plugin
+
+In Claude Code the first part can be a plugin instead of the skill copies. In a
+Claude Code session, in one step:
+
+```text
+/plugin install sws --marketplace SU-SWS/synthetic-web-team
+```
+
+Or from a terminal:
+
+```bash
+claude plugin marketplace add SU-SWS/synthetic-web-team
+claude plugin install sws@su-sws
+```
+
+It is optional and Claude Code only. Cursor, Codex, Copilot and the rest keep
+using `install` exactly as above, and so can Claude Code.
+
+**What it adds over the portable install:**
+
+- **The same 31 skills**, read from this repository's `skills/` and named
+  `sws:<skill>`, so `sws-onboard` is `/sws:sws-onboard`. No copy in your home
+  directory.
+- **Five entry points** that run a whole job in order and stop where a person
+  has to decide: `/sws:new-site`, `/sws:retrofit`, `/sws:review`, `/sws:fix` and
+  `/sws:ship`. Claude may start the first four when you ask in your own words;
+  `/sws:ship` runs only when you type it.
+- **Five read-only reviewers** (`sws:accessibility-reviewer`,
+  `sws:brand-reviewer`, `sws:compliance-reviewer`, `sws:discoverability-reviewer`,
+  `sws:security-reviewer`). `/sws:review` runs them side by side over one report
+  and merges what they find. They can read files and nothing else.
+- **Advisory hooks.** At the start of a session inside an SWS project, a short
+  note with the project's state from `sws doctor`. After a build command
+  succeeds, a short summary of the report and what to do next. After an edit
+  to a file that names the Global Footer or the Identity Bar, a pointer to the
+  contract for it, once per file per session. They add context and nothing else: every hook exits 0
+  and none can stop a command. `SWS_HARNESS_HOOKS=off` in your shell silences
+  all of them.
+- **The MCP server**, the same `sws` entry `init` and `add` write to `.mcp.json`.
+  Where a project has both, Claude Code connects one copy.
+
+**What it does not replace:** `init` and `add .`. The plugin writes nothing into
+a project. The contract in `AGENTS.md`, `.sws/standards/` and the per-site record
+still come from one of those two commands, and CI reads those files, not your
+Claude Code setup. `/sws:new-site` and `/sws:retrofit` run them for you.
+
+**Using it alongside `install`.** With the plugin and `~/.claude/skills/` both
+present, Claude Code lists every skill twice: once bare, once as `sws:`. Pick
+one for Claude Code:
+
+```bash
+npx @su-sws/synthetic-web-team install --claude-plugin
+```
+
+That leaves Claude Code to the plugin, removes the copies `install` put in
+`~/.claude/skills/` (only files its record lists that you have not edited), and
+keeps writing `~/.agents/skills/` for every other tool. It is remembered, so a
+later plain `install` keeps it; `install --no-claude-plugin` switches back.
+`--dry-run` shows what would go first. With `--json`, the result's `plugin`
+field says whether the plugin was found, and `next[]` names the plugin commands
+where they apply. The installer reports them and never runs them.
+
+**Honest limits:**
+
+- After a marketplace install, `claude plugin list` shows a note that the
+  packages it lists were not installed. That is expected. The plugin is this
+  repository, and its lockfile lists workspace links that Claude Code does not
+  install. Nothing in the plugin needs them: the hooks use Node built-ins, the
+  installer has no dependencies, and the CLI comes from your project.
+- The session-start state needs the project's own dependency. Until `npm
+  install` has put `@su-sws/synthetic-web-team` in `node_modules`, the note says
+  the CLI is not installed and how to fix it. It also needs a release with
+  `--format brief`, which 0.2.7 does not have.
+- The MCP tools `sws_check` and `sws_scaffold` work once the fixed MCP package
+  is released (see Status). The entry points call the CLI and the installer
+  directly, so they do not wait on it.
+- Nothing here blocks. The hooks advise, the reviewers report, and
+  `/sws:ship` asks before each outward step: creating a repository, pushing,
+  connecting a host, DNS.
+
+Updates come through Claude Code: `claude plugin update sws@su-sws`, then
+restart. `claude plugin uninstall sws@su-sws` removes it.
+
 ### Or drive the installer yourself
 
 **The primary caller is an agent, so that is the first-class path.** One command,
@@ -172,6 +257,10 @@ lose conflict detection until the next install.
 `npx sws doctor` tells you when a project is behind: content and tools ship in
 one package, so the CLI's version *is* the standards version — no network call.
 
+The Claude Code plugin is the one part that updates separately, through Claude
+Code itself (see [Claude Code plugin](#claude-code-plugin)). It carries the same
+version number as the package, and updating it changes nothing in a project.
+
 ### If you are a human
 
 Same command without `--json`. It detects your editors, asks a handful of
@@ -179,8 +268,9 @@ questions, and shows you the file list before writing anything. `--dry-run`
 reports what it would do and writes nothing; `--interactive` forces prompts even
 without a TTY.
 
-Nothing is published to npm yet. Until it is, install from a checkout — the
-wizard finds its content beside itself or in the current directory:
+Both packages are on npm. Where the registry is unreachable, or to try
+unreleased work, install from a checkout. The wizard finds its content beside
+itself or in the current directory:
 
 ```bash
 git clone https://github.com/SU-SWS/synthetic-web-team
@@ -202,7 +292,7 @@ cp -r path/to/synthetic-web-team/skills ~/.agents/skills
 cp -r path/to/synthetic-web-team/skills ~/.claude/skills
 ```
 
-Those two skill paths between them are read natively by Claude Code, VS Code Copilot, Cursor, Codex CLI, Gemini CLI, Zed, Antigravity, and Cline. No build step, no compiler, no plugin to install.
+Those two skill paths between them are read natively by Claude Code, VS Code Copilot, Cursor, Codex CLI, Gemini CLI, Zed, Antigravity, and Cline. No build step, no compiler, and no plugin required: the [Claude Code plugin](#claude-code-plugin) is optional and reads the same `skills/` folder.
 
 Two copies because no single path is read by every editor, and we deliberately have no compiler. If you only use one editor, delete the other directory. See [`docs/skill-paths.md`](docs/skill-paths.md).
 
@@ -232,6 +322,8 @@ node packages/cli/bin/sws.mjs doctor --standards standards
 | [`packages/cli/`](packages/cli/) | The `sws` CLI. 13 check modules, plus axe, interactive-state, and performance runners in real Chromium |
 | [`packages/wizard/`](packages/wizard/) | The install wizard |
 | [`packages/mcp/`](packages/mcp/) | `@su-sws/synthetic-web-team-mcp`. The same standards as MCP tools and resources, for agents that prefer calling a tool to shelling out |
+| [`.claude-plugin/`](.claude-plugin/) | The Claude Code plugin and marketplace manifests. The plugin's root is this repository's root |
+| [`adapters/claude/`](adapters/claude/) | The Claude Code adapter: entry-point skills, read-only reviewer agents, advisory hooks and eval cases. It holds no knowledge of its own and points at `skills/`, `standards/` and the CLI. See [`docs/claude-harness.md`](docs/claude-harness.md) |
 
 **Two published packages, not four.** `@su-sws/synthetic-web-team` ships the content, the CLI
 and the wizard together — one version number, so the CLI always knows which
@@ -241,13 +333,16 @@ download an MCP SDK to run `sws check`. `packages/cli` and
 `@su-sws/synthetic-web-team`, which is why there is no staging script and no empty-looking
 package directory.
 
+The Claude Code plugin is a third way in, not a third package. Claude Code
+installs it from this repository with git, and neither npm tarball contains it.
+
 ## Five decisions that surprise people
 
 **Recipes, not starter templates.** We do not ship or maintain application code. A recipe says what must be true and delegates boilerplate to the upstream scaffolder (`npm create astro@latest`), so you get current versions and we have nothing to keep updated. A template starts rotting the day it is committed and every consumer inherits the rot.
 
 **Install latest. Pin nothing.** Recipes name no version numbers, with exactly one exception: Decanter 8 rather than 7, because they are architecturally different and getting it wrong fails silently. Standards are expressed as things to avoid, which age far better than versions to require.
 
-**Advisory, not blocking.** Findings are reports, PR comments, and a visible score that trends. Exactly one thing fails a build: committed credentials, because that harm is irreversible. A tool that fails your build over a contrast ratio gets uninstalled by Friday, and then nothing is compliant.
+**Advisory, not blocking.** Findings are reports, PR comments, and a visible score that trends. Exactly one thing fails a build: committed credentials, because that harm is irreversible. A tool that fails your build over a contrast ratio gets uninstalled by Friday, and then nothing is compliant. The Claude Code plugin's hooks follow the same rule: they add a note for the model and cannot stop a command.
 
 The report is designed to **find the reader** rather than expecting the reader to find CI. A run on the default branch rewrites one long-lived "Site health" issue in place — findable by someone who has never opened the Actions tab, and it notifies watchers. A pull request gets one comment, also updated in place, because a new comment per push is noise people mute. A push to any other branch reports in its job summary only, so a release branch never overwrites the default branch's report or its trend. The score trend lives in that issue's body as an HTML comment, which is why it needs no database, no artifact that expires, and no commit churn.
 
@@ -335,6 +430,13 @@ match `0.2.0`, so a published server would quietly resolve *old* standards.
 [`scripts/set-version.mjs`](scripts/set-version.mjs) rewrites that range along
 with the versions, which is the whole reason `npm version` is not used here. Run
 it with `--dry-run` to see what a bump would do.
+
+**The plugin manifest moves with them.** `.claude-plugin/plugin.json` carries the
+same version as `package.json`, and Claude Code offers an update only when that
+string changes. `set-version.mjs` rewrites it with the others, the release
+commit includes it, and `scripts/validate-plugin.mjs` fails if the two numbers
+differ. The marketplace entry carries none, because a version in both places is
+a conflict Claude Code resolves in the manifest's favour.
 
 Ordering is deliberate: the gates run before anything is versioned, the version
 is checked against the registry before anything is committed, and the tag is

@@ -5,6 +5,12 @@ is the block between the `sws-agent-contract` markers below, and it is the only
 part of this file `add .` copies into a project. The standards it cites as
 `.sws/standards/` are at `standards/` here.
 
+`adapters/claude/` (with its manifests in `.claude-plugin/`) is the optional
+Claude Code plugin: entry points, read-only reviewers, advisory hooks, evals.
+**It holds no knowledge.** It wires and sequences; facts go in `skills/`,
+`standards/` or the CLI, and the adapter points at them. `scripts/validate-plugin.mjs`
+holds it to that. See `docs/claude-harness.md`.
+
 ## Setting up a Stanford site
 
 **Three named jobs, no default:** `install` puts the skills in a person's tool
