@@ -78,8 +78,9 @@ data:
 - `counts`: `created`, `merged`, `preserved` and `unchanged` say what was
   written and what was kept.
 - `incomplete[]`: manifest fields still holding placeholders. Keep the list.
-- `answers` and `tier`: a value the person did not give is the installer's
-  default. Name each one as unconfirmed in the report.
+- `answers` and `tier`: with `manifest.existing` true they are what the
+  project's manifest records. Otherwise a value the person did not give is the
+  installer's default; name each one as unconfirmed in the report.
 - `dependency.status`: decides the install entry below.
 - `next[]`: the ordered steps for step 6.
 
@@ -93,6 +94,8 @@ data:
 - `orient`: `sws:sws-onboard` again, on the manifest that now exists.
 - `complete-manifest`: ask for the `fields`. Never invent one. No answer means
   it stays on the list.
+- `review-manifest`: the manifest disagrees with answers given. Show both
+  values and ask which is true. Edit the manifest only on their answer.
 - `optional-mcp`, `optional-plugin`: optional, and the person's choice.
   Mention each once. Run neither unasked. Skip `optional-plugin`: this
   skill is running from the plugin, so the person already has it.
