@@ -14,7 +14,8 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline/promises';
-import { detect, deriveTier, detectClaudePlugin, CLAUDE_PLUGIN } from '../src/detect.mjs';
+import { detect, deriveTier, detectClaudePlugin, CLAUDE_PLUGIN, TIER_ADDS } from '../src/detect.mjs';
+import { readManifest, manifestIncomplete, field, MANIFEST_PATH } from '../src/manifest.mjs';
 import {
   plan, write, remove, ensureDevDependency, plannedMigration, readInstalled,
   plannedRetire, readDelivery, STANDARDS_DIR, LAYOUTS, CONTAINED_CONTRACT,
@@ -741,9 +742,16 @@ const DEFAULTS = {
   collectsPersonalData: false, authenticates: false, payments: false, regulated: false,
 };
 
-async function interview() {
-  const supplied = suppliedAnswers();
-  if (!interactive) return { ...DEFAULTS, ...(supplied ?? {}) };
+async function interview(supplied, recorded) {
+  if (!interactive) return { ...DEFAULTS, ...supplied };
+  // The manifest is project state and this run keeps it as it is, so answers
+  // to these questions would be thrown away. The report reads the file instead.
+  if (recorded) {
+    console.log(`\n${B('Stanford Web Services')}  ${D('project update')}`);
+    console.log(`  ${D(`Using ${MANIFEST_PATH}, which this run keeps as it is. Edit it to change`)}`);
+    console.log(`  ${D('what it records.')}`);
+    return { ...DEFAULTS, ...supplied };
+  }
 
   const rl = createInterface({ input: process.stdin, output: process.stdout });
   const ask = async (q, dflt = '') => {
@@ -755,7 +763,7 @@ async function interview() {
     return a ? a.startsWith('y') : dflt;
   };
 
-  const A = { ...DEFAULTS, ...(supplied ?? {}) };
+  const A = { ...DEFAULTS, ...supplied };
   console.log(`\n${B('Stanford Web Services')}  ${D('project setup')}\n`);
 
   console.log(D('  What is this site?'));
@@ -785,8 +793,95 @@ async function interview() {
 
 // --- run --------------------------------------------------------------------
 
-const answers = await interview();
+// The project's own record, when it already has one. It is preserved on every
+// re-run, `--force` included, so once it exists it is the only true account of
+// the project: the report reads tier, owners and placeholders from it rather
+// than from interview defaults the file will never receive.
+// Answer keys and the manifest fields they are written to.
+const ANSWER_FIELDS = {
+  siteName: 'site.name', unit: 'site.unit', purpose: 'site.purpose', url: 'site.url',
+  recipe: 'recipe',
+  businessOwnerName: 'owners.business.name', businessOwnerEmail: 'owners.business.email',
+  techAdminName: 'owners.technical.name', techAdminEmail: 'owners.technical.email',
+};
+const TIER_ANSWERS = ['collectsPersonalData', 'authenticates', 'payments', 'regulated'];
+
+const recorded = readManifest(root);
+const supplied = suppliedAnswers() ?? {};
+const answers = await interview(supplied, recorded);
 const tier = deriveTier(answers);
+const report = recorded ? fromManifest(recorded, supplied) : fromAnswers(answers, tier);
+// null when a kept manifest records none, so no step names a recipe it guessed.
+const recipe = report.answers.recipe || null;
+
+function fromAnswers(a, t) {
+  return {
+    answers: a,
+    tier: t,
+    incomplete: manifestIncomplete({
+      site: { name: a.siteName, url: a.url },
+      owners: {
+        business: { name: a.businessOwnerName, email: a.businessOwnerEmail },
+        technical: { name: a.techAdminName, email: a.techAdminEmail },
+      },
+    }),
+    // A fresh manifest is written with these unset: they are dates for later.
+    later: ['siteimprove.registered', 'accessibility.oda_review_requested'],
+    unreadable: [],
+    ignored: [],
+    warnings: [],
+  };
+}
+
+
+function fromManifest({ manifest: m, unreadable }, given) {
+  const read = (path) => (unreadable.includes(path) ? undefined : field(m, path) ?? null);
+  const same = (a, b) => String(a ?? '').trim() === String(b ?? '').trim();
+  const warnings = [];
+
+  // What the manifest records, under the answer names. The four tier questions
+  // are not recorded, only the tier they produced, so they are left out rather
+  // than reported as defaults.
+  const recordedAnswers = Object.fromEntries(
+    Object.entries(ANSWER_FIELDS).map(([k, path]) => [k, read(path)]));
+
+  const name = read('tier');
+  const known = Object.hasOwn(TIER_ADDS, name ?? '');
+  if (!known) {
+    warnings.push(name == null
+      ? `${MANIFEST_PATH} records no tier${unreadable.includes('tier') ? ' this installer can read' : ''}. Derive it from what the site does: ${STANDARDS_DIR}/policy/minsec.md.`
+      : `${MANIFEST_PATH} records tier "${name}", which is not low, moderate or high. See ${STANDARDS_DIR}/policy/minsec.md.`);
+  }
+
+  // Answers given to this run that the kept manifest disagrees with. Neither
+  // is silently preferred: the file stays as it is and the result says so.
+  const ignored = [];
+  for (const [k, path] of Object.entries(ANSWER_FIELDS)) {
+    if (Object.hasOwn(given, k) && !unreadable.includes(path) && !same(given[k], read(path))) {
+      ignored.push({ field: path, given: given[k], recorded: read(path) });
+    }
+  }
+  if (TIER_ANSWERS.some((k) => Object.hasOwn(given, k))) {
+    const t = deriveTier({ ...DEFAULTS, ...given });
+    if (t.tier !== name) ignored.push({ field: 'tier', given: t.tier, because: t.because, recorded: name });
+  }
+
+  if (unreadable.length) {
+    warnings.push(`Could not read ${unreadable.join(', ')} from ${MANIFEST_PATH}: written in a form this installer does not parse. They are left out of this report, not treated as blank; \`npx sws doctor\` reads the file with a full YAML parser.`);
+  }
+
+  const blank = (v) => v == null || String(v).trim() === '';
+  return {
+    answers: recordedAnswers,
+    tier: { tier: name, because: read('tier_because'), adds: known ? [...TIER_ADDS[name]] : [] },
+    incomplete: manifestIncomplete(m).filter((f) => !unreadable.includes(f)),
+    later: ['siteimprove.registered', 'accessibility.oda_review_requested']
+      .filter((f) => !unreadable.includes(f) && blank(read(f))),
+    unreadable,
+    ignored,
+    warnings,
+  };
+}
 
 let editors = detect(root);
 if (flags.editors) {
@@ -844,14 +939,13 @@ const pointAtPlugin = !contained && chosen.some((e) => e.id === 'claude-code')
 // placeholder owners into .sws/manifest.yml, and MinWeb requires both owners to
 // be identifiable. Rather than pretend that is done, the result says which
 // fields are still placeholders so the agent can ask its user.
+//
+// On a re-run it describes the manifest the project already has, never the
+// interview's defaults: an agent told "low" for a site that authenticates
+// users, or sent to ask for owners the file already names, is worse off than
+// one told nothing. See `report` above.
 function emitJson({ written, write: wr }) {
-  const placeholder = [];
-  if (!answers.businessOwnerEmail) placeholder.push('owners.business.email');
-  if (!answers.businessOwnerName) placeholder.push('owners.business.name');
-  if (!answers.techAdminEmail) placeholder.push('owners.technical.email');
-  if (!answers.techAdminName) placeholder.push('owners.technical.name');
-  if (answers.siteName === 'Example Unit') placeholder.push('site.name');
-  if (!answers.url) placeholder.push('site.url');
+  const placeholder = report.incomplete;
 
   const next = [];
   next.push({
@@ -877,16 +971,22 @@ function emitJson({ written, write: wr }) {
     kind: 'orient', skill: 'sws-onboard',
     why: 'Reads .sws/manifest.yml and states the stack, tier, and decisions already made.',
   });
-  if (mode === 'new') {
+  if (mode === 'new' && recipe) {
     next.push({
-      kind: 'follow-recipe', path: `${STANDARDS_DIR}/recipes/${answers.recipe}/RECIPE.md`,
+      kind: 'follow-recipe', path: `${STANDARDS_DIR}/recipes/${recipe}/RECIPE.md`,
       why: 'The build contract, with acceptance criteria. Follow it rather than improvising.',
     });
   }
   if (placeholder.length) {
     next.push({
       kind: 'complete-manifest', path: '.sws/manifest.yml', fields: placeholder,
-      why: 'These are placeholders, not answers. MinWeb requires a named business owner and technical administrator with valid Stanford email. Ask the user; do not invent them.',
+      why: `These are placeholders, not answers. MinWeb requires a named business owner and technical administrator with valid Stanford email. Ask the user; do not invent them. Write the answers into ${MANIFEST_PATH} yourself: a re-run of this installer keeps that file as it is.`,
+    });
+  }
+  if (report.ignored.length) {
+    next.push({
+      kind: 'review-manifest', path: MANIFEST_PATH, fields: report.ignored.map((x) => x.field),
+      why: `This run kept ${MANIFEST_PATH} as it is, so these answers were not recorded: the file says otherwise. Ask the user which is true. If it is the new answer, edit the file. A different tier means different obligations: ${STANDARDS_DIR}/policy/minsec.md.`,
     });
   }
   if (!contained && chosen.some((e) => e.emits.some((x) => x.endsWith('mcp.json')))) {
@@ -931,7 +1031,7 @@ function emitJson({ written, write: wr }) {
     scope: 'project',
     tool: '@su-sws/synthetic-web-team',
     version: contentVersion,
-    warnings: versionWarning ? [versionWarning] : [],
+    warnings: [...(versionWarning ? [versionWarning] : []), ...report.warnings],
     previousVersion: wr?.previousVersion ?? null,
     mode: mode === 'add' ? 'add' : 'init',
     layout,
@@ -939,8 +1039,17 @@ function emitJson({ written, write: wr }) {
     root,
     source,
     interactive,
-    tier: { tier: tier.tier, because: tier.because, adds: tier.adds },
-    answers,
+    tier: { tier: report.tier.tier, because: report.tier.because, adds: report.tier.adds },
+    answers: report.answers,
+    // Where `tier`, `answers` and `incomplete` come from. `existing` means the
+    // project already had a manifest, which this run kept as it is, so they
+    // describe that file. Otherwise they describe the answers given now.
+    manifest: {
+      path: MANIFEST_PATH,
+      existing: Boolean(recorded),
+      unreadable: report.unreadable,
+      ignored: report.ignored,
+    },
     editors: chosen.map((e) => ({ id: e.id, label: e.label, emits: e.emits })),
     // The same field `install` reports, without `retired` and `kept`: a project
     // install never touches a skills directory. `delivery` is read from the
@@ -985,9 +1094,24 @@ function emitJson({ written, write: wr }) {
 
 // --- tier explanation, before the file list ---------------------------------
 
-say(`\n  ${B('Compliance tier: ' + tier.tier.toUpperCase())}  ${D('because ' + tier.because)}`);
-for (const a of tier.adds) say(`    ${D('·')} ${a}`);
-if (tier.tier !== 'low') {
+const reported = report.tier;
+if (reported.tier) {
+  const because = reported.because ? `because ${reported.because}` : 'no reason recorded';
+  say(`\n  ${B('Compliance tier: ' + reported.tier.toUpperCase())}  ${D(because)}`);
+  if (recorded) say(`  ${D(`As recorded in ${MANIFEST_PATH}, which this run keeps as it is.`)}`);
+} else {
+  say(`\n  ${B('Compliance tier: not recorded')}  ${D(`in ${MANIFEST_PATH}`)}`);
+}
+for (const a of reported.adds) say(`    ${D('·')} ${a}`);
+for (const w of report.warnings) say(`  ${D(w)}`);
+if (report.ignored.length) {
+  say(`\n  ${B('Not recorded:')} ${D(`${MANIFEST_PATH} says otherwise, and this run keeps it.`)}`);
+  for (const x of report.ignored) {
+    say(`    ${x.field}  ${D(`given ${JSON.stringify(x.given)}, recorded ${JSON.stringify(x.recorded)}`)}`);
+  }
+  say(`  ${D('If the answers given are now true, edit the file.')}`);
+}
+if (reported.tier && reported.tier !== 'low') {
   say(`\n  ${B('This is above a basic static site.')} ${D('A Data Risk Assessment may be')}`);
   say(`  ${D(`required before deploy. Route to UIT Security: ${STANDARDS_DIR}/policy/escalation.md`)}`);
 }
@@ -1161,8 +1285,8 @@ say(`  ${B('Next')}`);
 // made that worse.
 let stepNo = 0;
 const step = () => ++stepNo;
-if (mode === 'new') {
-  say(`    ${step()}. Scaffold the site. Hand your agent ${STANDARDS_DIR}/recipes/${answers.recipe}/RECIPE.md,`);
+if (mode === 'new' && recipe) {
+  say(`    ${step()}. Scaffold the site. Hand your agent ${STANDARDS_DIR}/recipes/${recipe}/RECIPE.md,`);
   say(`       ${D('or run the upstream scaffolder yourself: npm create astro@latest')}`);
 }
 if (depResult.status === 'added' || depResult.status === 'present') {
@@ -1171,7 +1295,15 @@ if (depResult.status === 'added' || depResult.status === 'present') {
   say(`    ${step()}. Add the CLI:  npm install -D ${DEP_NAME}`);
 }
 say(`    ${step()}. Check it:  npx sws doctor`);
-say(`    ${step()}. Fill in the blanks in .sws/manifest.yml: owners, Siteimprove, ODA review.`);
+// Only what is actually blank, named the way a person thinks of it.
+const BLANK_LABELS = {
+  'owners.business.email': 'owners', 'owners.business.name': 'owners',
+  'owners.technical.email': 'owners', 'owners.technical.name': 'owners',
+  'site.name': 'site name', 'site.url': 'site URL',
+  'siteimprove.registered': 'Siteimprove', 'accessibility.oda_review_requested': 'ODA review',
+};
+const blanks = [...new Set([...report.incomplete, ...report.later].map((f) => BLANK_LABELS[f]))];
+if (blanks.length) say(`    ${step()}. Fill in the blanks in ${MANIFEST_PATH}: ${blanks.join(', ')}.`);
 say('');
 if (pointAtPlugin) {
   say(`  ${D('Optional, for Claude Code: the sws plugin adds reviewers, entry points and')}`);

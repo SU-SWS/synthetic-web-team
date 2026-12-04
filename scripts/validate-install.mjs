@@ -27,6 +27,8 @@ import { plan, write, contract, STANDARDS_DIR, IMPORT, CONTRACT_BEGIN, CONTRACT_
 import { EDITORS, detectClaudePlugin, CLAUDE_PLUGIN } from '../packages/wizard/src/detect.mjs';
 import { findStandards } from '../packages/cli/src/standards.mjs';
 import { scaffold } from '../packages/mcp/src/scaffold.mjs';
+import { parseManifest, MANIFEST_FIELDS, field } from '../packages/wizard/src/manifest.mjs';
+import YAML from 'yaml';
 
 const SOURCE = resolve('.');
 const WIZARD = resolve('packages/wizard/bin/wizard.mjs');
@@ -127,6 +129,117 @@ scenario('fresh project, through the wizard binary');
   check(c.created === 0 && c.updated === 0 && c.merged === 0 && c.moved === 0 && c.conflicts === 0,
     `second run changes nothing: ${JSON.stringify(c)}`);
   check(second.files.every((f) => f.status === 'unchanged' || f.status === 'preserved'), 'second run is all unchanged or preserved');
+}
+
+scenario('a re-run reports the manifest it keeps, not the interview defaults');
+{
+  // The manifest is preserved on every re-run, so once it exists it is the only
+  // true account of the project. Issue #40: a re-run with no answers reported
+  // tier `low`, the default recipe and six placeholder fields for a moderate
+  // site whose owners were all recorded.
+  const MODERATE = {
+    recipe: 'next-ssr', siteName: 'Scratch Association', unit: 'Scratch', authenticates: true,
+    url: 'https://scratch.stanford.edu',
+    businessOwnerName: 'Pat Example', businessOwnerEmail: 'pat@stanford.edu',
+    techAdminName: 'Sam Example', techAdminEmail: 'sam@stanford.edu',
+  };
+  const run = (root, job, given, extra = [], input) => {
+    const r = spawnSync(process.execPath, [WIZARD, job, root, '--editors', 'claude-code', '--source', SOURCE,
+      ...(given ? ['--answers', JSON.stringify(given)] : []), ...extra],
+    { encoding: 'utf8', input: input ?? '' });
+    let doc = null;
+    try { doc = JSON.parse(r.stdout); } catch { /* prose run, or a crash reported below */ }
+    return { doc, prose: doc ? r.stderr : r.stdout, exit: r.status };
+  };
+  const steps = (r) => r.doc?.next.map((n) => n.kind) ?? [];
+
+  const root = fresh();
+  const first = run(root, 'add', MODERATE, ['--json']);
+  check(first.doc?.manifest?.existing === false && first.doc.tier.tier === 'moderate',
+    'first run: a new manifest, and the tier from the answers given');
+  const before = get(root, '.sws/manifest.yml');
+
+  const second = run(root, 'add', null, ['--json']);
+  const d = second.doc;
+  check(d?.manifest?.existing === true, 'second run: the result says the manifest already existed');
+  check(d?.tier.tier === 'moderate' && d.tier.because === 'the site authenticates users' && d.tier.adds.length > 0,
+    `second run reports the recorded tier, with its reason and obligations (got ${d?.tier.tier})`);
+  check(d?.answers.recipe === 'next-ssr' && d.answers.siteName === 'Scratch Association',
+    `and the recorded recipe and site name (got ${d?.answers.recipe}, ${d?.answers.siteName})`);
+  check(!('authenticates' in (d?.answers ?? {})), 'and leaves out tier answers the manifest does not record, rather than defaults');
+  check(JSON.stringify(d?.incomplete) === '[]', `incomplete[] is empty (got ${JSON.stringify(d?.incomplete)})`);
+  check(!steps(second).includes('complete-manifest'), 'there is no complete-manifest step');
+  check(!/Compliance tier: LOW/.test(second.prose) && /Compliance tier: MODERATE/.test(second.prose),
+    'the prose does not print Compliance tier: LOW');
+  const blanks = second.prose.match(/Fill in the blanks in [^:]+: (.*)\./)?.[1];
+  check(blanks === 'Siteimprove, ODA review', `the closing line lists only what is blank (got ${blanks})`);
+  check(get(root, '.sws/manifest.yml') === before, 'and the manifest is untouched');
+
+  // Answers given to a re-run that the kept file disagrees with: said, not chosen.
+  const third = run(root, 'add', { siteName: 'Scratch Association', businessOwnerEmail: 'new@stanford.edu', authenticates: false }, ['--json']);
+  const ignored = third.doc?.manifest?.ignored ?? [];
+  check(third.doc?.tier.tier === 'moderate', 'given answers do not change the reported tier: the file did not change');
+  check(ignored.length === 2 && ignored.some((x) => x.field === 'tier' && x.given === 'low' && x.recorded === 'moderate')
+    && ignored.some((x) => x.field === 'owners.business.email' && x.recorded === 'pat@stanford.edu'),
+  `each disagreement is listed with both values, and an agreeing answer is not (got ${JSON.stringify(ignored)})`);
+  const review = third.doc?.next.find((n) => n.kind === 'review-manifest');
+  check(review?.path === '.sws/manifest.yml' && JSON.stringify(review.fields) === '["owners.business.email","tier"]'
+    && /Ask the user/.test(review.why), 'a review-manifest step names the fields and says to ask');
+  check(/Not recorded/.test(third.prose) && get(root, '.sws/manifest.yml') === before, 'the prose says so, and the file is still untouched');
+
+  // init on a project that already has a manifest follows the recorded recipe.
+  const init = run(root, 'init', null, ['--json']);
+  check(init.doc?.next.find((n) => n.kind === 'follow-recipe')?.path.endsWith('/recipes/next-ssr/RECIPE.md'),
+    'init follows the recorded recipe, not the default one');
+
+  // A hand edit this installer cannot read is unknown, never blank.
+  const flow = before.replace(/^owners:\n[\s\S]*?\n\n/m,
+    'owners: {business: {name: Pat, email: pat@stanford.edu}, technical: {name: Sam, email: sam@stanford.edu}}\n\n');
+  check(flow !== before, 'the hand-edited fixture differs from the original');
+  put(root, '.sws/manifest.yml', flow);
+  const edited = run(root, 'add', null, ['--json']);
+  check(JSON.stringify(edited.doc?.incomplete) === '[]' && edited.doc?.manifest?.unreadable.length === 4,
+    `owners written as a flow mapping are unreadable, not incomplete (got ${JSON.stringify(edited.doc?.manifest?.unreadable)})`);
+  check(edited.doc?.warnings?.some((w) => /owners\.business\.email/.test(w) && /sws doctor/.test(w)),
+    'and a warning names them and the command that reads the file fully');
+  put(root, '.sws/manifest.yml', before);
+
+  // Interactive: the questions would be thrown away, so they are not asked.
+  const asked = run(root, 'add', null, ['--interactive'], '\n');
+  check(asked.exit === 0 && /project update/.test(asked.prose) && !/Business owner name/.test(asked.prose),
+    'an interactive re-run skips the interview and says the manifest is used');
+  check(/Compliance tier: MODERATE/.test(asked.prose), 'and reports the recorded tier');
+}
+
+scenario('the manifest reader agrees with the yaml package');
+{
+  const root = fresh();
+  wizard(root, ['--answers', JSON.stringify({ ...answers, url: 'https://scratch.stanford.edu',
+    businessOwnerName: 'Pat Example', businessOwnerEmail: 'pat@stanford.edu',
+    techAdminName: 'Sam Example', techAdminEmail: 'sam@stanford.edu' })]);
+  const base = get(root, '.sws/manifest.yml');
+  const variants = {
+    'as written': base,
+    'CRLF line endings': base.replace(/\n/g, '\r\n'),
+    'single quotes, with an escaped quote': base.replace('name: "Pat Example"', "name: 'Pat O''Example'"),
+    'a plain value and a comment': base.replace('email: "sam@stanford.edu"', 'email: sam@stanford.edu   # admin'),
+    'a tilde for null': base.replace('url: "https://scratch.stanford.edu"', 'url: ~'),
+    'a quoted key': base.replace('tier_because:', '"tier_because":'),
+    'four-space indentation': base.replace(/^owners:\n([\s\S]*?)\n\n/m, (m, body) => `owners:\n${body.replace(/^ {2}/gm, '    ')}\n\n`),
+    'a flow mapping': base.replace(/^owners:\n[\s\S]*?\n\n/m, 'owners: {business: {name: Pat}}\n\n'),
+    'a value wrapped onto a second line': base.replace(/purpose: .*/, 'purpose: A long purpose\n    that wraps'),
+  };
+  for (const [name, text] of Object.entries(variants)) {
+    const ref = YAML.parse(text);
+    const { manifest, unreadable } = parseManifest(text);
+    const differ = MANIFEST_FIELDS.filter((f) => !unreadable.includes(f)
+      && JSON.stringify(field(ref, f) ?? null) !== JSON.stringify(field(manifest, f) ?? null));
+    check(differ.length === 0, `${name}: every field it reads matches${differ.length ? `, except ${differ.join(', ')}` : ''}`);
+  }
+  check(parseManifest(variants['a flow mapping']).unreadable.includes('owners.business.name'), 'a flow mapping is reported as unreadable');
+  check(JSON.stringify(parseManifest(variants['a value wrapped onto a second line']).unreadable) === '["site.purpose"]',
+    'a wrapped value is reported as unreadable');
+  check(parseManifest(base).unreadable.length === 0, 'the manifest as the installer writes it reads in full');
 }
 
 scenario('existing AGENTS.md and CLAUDE.md, as Next.js writes them');
