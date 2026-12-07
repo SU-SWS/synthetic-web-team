@@ -86,7 +86,10 @@ Read the JSON, not the prose. Four fields matter:
   a reason. Work through it in order.
 - **`incomplete[]`** — manifest fields still holding placeholders. **Ask the
   person.** MinWeb requires a named business owner and technical administrator
-  with real Stanford email addresses, so never invent one.
+  with real Stanford email addresses, so never invent one. On a re-run
+  (`manifest.existing` is true), this list, `tier` and `answers` describe the
+  manifest the project already has, which is kept as it is. To change what it
+  records, edit the file; passing `--answers` again changes nothing there.
 - **`counts`** — tells a fresh install from a no-op re-run. `merged` counts
   files that already had the project's own content, which is kept.
 - **`dependency`** — whether `@su-sws/synthetic-web-team` reached the project's

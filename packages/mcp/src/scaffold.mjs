@@ -8,7 +8,8 @@
 // It shells out to the wizard binary for the same reason sws_check
 // shells out to the CLI: one implementation, so the MCP path and the terminal
 // path cannot diverge. The wizard is already agent-shaped -- non-interactive off
-// a TTY, `--json`, `--answers`, and it preserves project state on a re-run.
+// a TTY, `--json`, `--answers`, and it preserves project state on a re-run,
+// which is why a re-run reports the manifest rather than the answers it was given.
 
 import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -70,8 +71,21 @@ export function scaffold(defaultRoot, { path, answers, editors, write = false, m
 
   const parts = [head, ''];
 
-  parts.push(`Compliance tier: **${r.tier.tier}** — ${r.tier.because}`);
-  if (r.tier.tier !== 'low') {
+  // `manifest` is newer than some wizards this server can run beside. A result
+  // without it reads as a fresh install, which is what that wizard described.
+  const kept = r.manifest?.existing === true;
+  parts.push(r.tier.tier
+    ? `Compliance tier: **${r.tier.tier}**, ${r.tier.because ?? 'no reason recorded'}` +
+      (kept ? ' (as recorded in .sws/manifest.yml, which was kept as it is)' : '')
+    : 'Compliance tier: **not recorded** in .sws/manifest.yml.');
+  for (const w of r.warnings ?? []) parts.push(`Note: ${w}`);
+  if (r.manifest?.ignored?.length) {
+    parts.push('', '## Answers not recorded',
+      '.sws/manifest.yml was kept as it is, and it says otherwise:',
+      ...r.manifest.ignored.map((x) => `- ${x.field}: given ${JSON.stringify(x.given)}, recorded ${JSON.stringify(x.recorded)}`),
+      '', 'Ask the user which is true. If it is the new answer, edit the file.', '');
+  }
+  if (r.tier.tier && r.tier.tier !== 'low') {
     parts.push(`This is above a basic static site. A Data Risk Assessment may be required`,
       `before deploy. See .sws/standards/policy/privacy.md and route via`,
       `.sws/standards/policy/escalation.md.`);
@@ -85,8 +99,9 @@ export function scaffold(defaultRoot, { path, answers, editors, write = false, m
       ``,
       `**Ask the user for these. Do not invent them.** MinWeb requires a named`,
       `business owner and technical administrator, both with valid Stanford email.`,
-      `Re-run with \`answers\` to record them; the manifest is preserved on re-runs,`,
-      `so editing it directly is also fine.`,
+      r.written || kept
+        ? `Write the answers into .sws/manifest.yml. A re-run keeps that file as it is, so passing them as \`answers\` again would not record them.`
+        : `Pass them as \`answers\` when you write, or edit .sws/manifest.yml afterwards.`,
       ``);
   }
 

@@ -21,6 +21,7 @@
 // is able to do. The order is the order to do them in.
 
 import { isOverdue, ACKNOWLEDGED_PATH } from './acknowledged.mjs';
+import { manifestIncomplete } from '../../wizard/src/manifest.mjs';
 
 export const BRIEF_SCHEMA = 1;
 
@@ -39,29 +40,12 @@ const MANIFEST_PATH = '.sws/manifest.yml';
 
 // --- manifest fields still holding placeholders ------------------------------
 //
-// The same six fields, names and order the installer reports as `incomplete[]`
-// (packages/wizard/bin/wizard.mjs, emitJson). There the test runs on the
-// answers given at install time; here it runs on the manifest those answers
-// were written into, so the list stays true after the install result is gone.
-// An unanswered field is written as null, and an unanswered site name as the
-// installer's default.
-//
-// scripts/validate-brief.mjs installs a project unattended and holds the two
-// lists equal, so a field added on one side cannot go missing on the other.
-const DEFAULT_SITE_NAME = 'Example Unit';
-const blank = (v) => v == null || String(v).trim() === '';
-
-export function manifestIncomplete(manifest) {
-  const m = manifest ?? {};
-  const out = [];
-  if (blank(m.owners?.business?.email)) out.push('owners.business.email');
-  if (blank(m.owners?.business?.name)) out.push('owners.business.name');
-  if (blank(m.owners?.technical?.email)) out.push('owners.technical.email');
-  if (blank(m.owners?.technical?.name)) out.push('owners.technical.name');
-  if (m.site?.name === DEFAULT_SITE_NAME) out.push('site.name');
-  if (blank(m.site?.url)) out.push('site.url');
-  return out;
-}
+// Defined once, in the installer's manifest module, and used by both: the
+// installer reports the list as `incomplete[]`, and this report as
+// `manifest.incomplete`, so the list stays true after the install result is
+// gone. scripts/validate-brief.mjs installs a project unattended and holds the
+// two lists equal.
+export { manifestIncomplete };
 
 // --- why a finding is unknown, coarsely --------------------------------------
 //

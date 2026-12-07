@@ -205,41 +205,50 @@ export function detectClaudePlugin({ home = homedir(), env = process.env } = {})
 
 // Tier derivation. The person is asked about the WORLD, never about MinSec.
 // Nobody should have to read a security matrix to start a website.
+// What each tier adds, by name. Cumulative: each tier carries the ones below.
+// Shared by deriveTier, which works from the interview's answers, and by the
+// install report, which on a re-run reads the tier the manifest records.
+export const TIER_ADDS = {
+  high: [
+    'Data Risk Assessment before deployment',
+    'administrative access only from a privileged access workstation',
+    'PCI DSS, HIPAA, FISMA, or export controls as applicable',
+    'everything in the moderate tier',
+  ],
+  moderate: [
+    'Duo two-step for all users and administrators',
+    'centralised logging',
+    'secure SDLC: security as a design requirement, code review, static analysis',
+    'annual developer training',
+    'weekly encrypted backups',
+  ],
+  low: [
+    'patch high-severity findings within 7 days, others within 90',
+    'monthly vulnerability scanning',
+    'quarterly inventory with risk class',
+    'quarterly account and privilege review',
+    'least-privilege administrative accounts',
+  ],
+};
+
 export function deriveTier({ collectsPersonalData, authenticates, payments, regulated }) {
   if (payments || regulated) {
     return {
       tier: 'high',
       because: payments ? 'the site handles payments' : 'the site handles regulated data',
-      adds: [
-        'Data Risk Assessment before deployment',
-        'administrative access only from a privileged access workstation',
-        'PCI DSS, HIPAA, FISMA, or export controls as applicable',
-        'everything in the moderate tier',
-      ],
+      adds: [...TIER_ADDS.high],
     };
   }
   if (collectsPersonalData || authenticates) {
     return {
       tier: 'moderate',
       because: authenticates ? 'the site authenticates users' : 'the site collects personal information',
-      adds: [
-        'Duo two-step for all users and administrators',
-        'centralised logging',
-        'secure SDLC: security as a design requirement, code review, static analysis',
-        'annual developer training',
-        'weekly encrypted backups',
-      ],
+      adds: [...TIER_ADDS.moderate],
     };
   }
   return {
     tier: 'low',
     because: 'the site shows public information only',
-    adds: [
-      'patch high-severity findings within 7 days, others within 90',
-      'monthly vulnerability scanning',
-      'quarterly inventory with risk class',
-      'quarterly account and privilege review',
-      'least-privilege administrative accounts',
-    ],
+    adds: [...TIER_ADDS.low],
   };
 }
