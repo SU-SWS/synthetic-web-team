@@ -4,6 +4,19 @@ import CodeCard from '../components/CodeCard.astro';
 import Eyebrow from '../components/Eyebrow.astro';
 import { contractExtracted } from '../lib/footer';
 import { starters } from '../lib/starters';
+import {
+  version,
+  skillCount,
+  roleCount,
+  sharedCount,
+  policyCount,
+  patternCount,
+  checkedRecipes,
+  otherRecipeCount,
+  criteriaCount,
+  entryPoints,
+  reviewers,
+} from '../lib/facts';
 import { getCollection } from 'astro:content';
 
 const connectors = (await getCollection('connectors')).sort((a, b) => a.data.name.localeCompare(b.data.name));
@@ -37,10 +50,14 @@ If npx cannot reach the registry, use the repository instead:
   git clone --depth 1 https://github.com/SU-SWS/synthetic-web-team /tmp/swt
   node /tmp/swt/packages/wizard/bin/wizard.mjs install --json
 
-That writes 31 skills to ~/.claude/skills and ~/.agents/skills and nothing
+That writes ${skillCount} skills to ~/.claude/skills and ~/.agents/skills and nothing
 else: no standards, no AGENTS.md, nothing about any particular site. It never
 touches a file it did not write, so unrelated skills already in those
 directories are safe, and "install --remove" uninstalls it.
+
+If you are Claude Code, read the result's "plugin" field and "next" array:
+they say whether the sws plugin is installed and what to run so no skill is
+listed twice. Tell me; do not install the plugin yourself.
 
 Then ask me which of these I need, and do not install into a project until I
 have answered:
@@ -127,7 +144,11 @@ If npx cannot reach the registry, swap it for the repository route:
 
 Report "previousVersion" against "version", and the "counts" object. If anything
 comes back as a conflict, list those files and stop: they are ones I edited and
-I will decide. If anything is an orphan, list it and do not delete it.`;
+I will decide. If anything is an orphan, list it and do not delete it.
+
+.sws/manifest.yml is kept as it is on every update, and the result describes
+that kept file. If "manifest.ignored" lists anything, show me how it differs
+and leave the manifest alone until I decide.`;
 
 // The three concrete actions, as separate commands rather than one blob.
 //
@@ -161,18 +182,25 @@ const installCmd = `npx @su-sws/synthetic-web-team init --json --answers '{
   "techAdminEmail": "admin@stanford.edu"
 }'`;
 
+// Abridged from a real init run: same keys, same order, long arrays cut. The
+// version is the one this page was built from.
 const resultShape = `{
   "ok": true,
-  "version": "0.1.0",
-  "counts": { "created": 81, "updated": 0, "unchanged": 0, "preserved": 0 },
-  "incomplete": ["site.url"],
+  "version": "${version}",
+  "mode": "init",
+  "layout": "root",
+  "tier": { "tier": "low", "because": "the site shows public information only" },
+  "plugin": { "id": "sws@su-sws", "detected": false, "delivery": "skills" },
+  "counts": { "created": 48, "updated": 0, "unchanged": 0, "preserved": 0, "conflicts": 0 },
+  "incomplete": ["owners.business.name", "owners.technical.name", "site.url"],
   "dependency": { "name": "@su-sws/synthetic-web-team", "status": "no-package-json" },
   "next": [
-    { "kind": "read-contract",  "path": "AGENTS.md" },
-    { "kind": "orient",         "skill": "sws-onboard" },
-    { "kind": "follow-recipe",  "path": ".sws/standards/recipes/astro-static/RECIPE.md" },
-    { "kind": "add-dependency", "command": "npm install -D @su-sws/synthetic-web-team" },
-    { "kind": "verify",         "command": "npx sws doctor --format json" }
+    { "kind": "read-contract",     "path": "AGENTS.md" },
+    { "kind": "orient",            "skill": "sws-onboard" },
+    { "kind": "follow-recipe",     "path": ".sws/standards/recipes/astro-static/RECIPE.md" },
+    { "kind": "complete-manifest", "path": ".sws/manifest.yml" },
+    { "kind": "add-dependency",    "command": "npm install -D @su-sws/synthetic-web-team" },
+    { "kind": "verify",            "command": "npx sws doctor --format json" }
   ]
 }`;
 
@@ -189,6 +217,12 @@ const mcpConfig = `{
 
 const updateCmd = `npx @su-sws/synthetic-web-team add .`;
 
+// The contained layout: nothing written outside .sws/. A plain "add ." later
+// updates it in place, because the install record remembers the layout.
+const containedCmd = `npx @su-sws/synthetic-web-team add . --layout contained
+# later, back to the default:
+npx @su-sws/synthetic-web-team add . --layout root`;
+
 // The Claude Code plugin. It is an alternative to step 1 in Claude Code only;
 // step 2 (init or add) is still how a project gets the contract and standards.
 // The slash form is the one-step path inside a session, the terminal form is
@@ -202,12 +236,25 @@ const pluginBoth = `# Using the plugin and "install" on one machine?
 # Leave Claude Code to the plugin, keep every other tool:
 npx @su-sws/synthetic-web-team install --claude-plugin`;
 
+const pluginUpdate = `claude plugin update sws@su-sws     # then restart Claude Code
+claude plugin uninstall sws@su-sws  # remove it`;
+
 const pluginParts = [
   ['/sws:new-site, /sws:retrofit', 'Run init or add for you, then work through what comes back, stopping wherever a person has to answer'],
-  ['/sws:review, /sws:fix', 'Five read-only reviewers side by side over one report, then fixes you choose'],
+  ['/sws:review, /sws:fix', `${reviewers.length} read-only reviewers side by side over one report, then fixes you choose`],
   ['/sws:ship', 'Repository, host and DNS, asking before each outward step. Runs only when you type it'],
-  ['Hooks', 'Project state at session start, a summary after a build, a pointer when an edit touches the Global Footer or Identity Bar. Advice only: none can stop a command'],
-  ['31 skills and the MCP server', 'The same ones as step 1 and .mcp.json, named /sws:<skill>, with no copies in your home directory'],
+  ['Reviewers', `${reviewers.join(', ')}. They can read files and nothing else`],
+  ['Hooks', 'Project state at session start, a summary after a build, a pointer when an edit touches the Global Footer or Identity Bar. Advice only: none can stop a command. SWS_HARNESS_HOOKS=off silences them'],
+  [`${skillCount} skills and the MCP server`, 'The same ones as step 1 and .mcp.json, named /sws:<skill>, with no copies in your home directory. Where a project has both, Claude Code connects one server'],
+];
+
+// What surprises people after installing the plugin. Each one is true of the
+// current release; drop a line when it stops being true.
+const pluginGoodToKnow = [
+  ['The plugin list says packages were not installed.', 'Expected. The plugin is this repository, and its lockfile names workspace links Claude Code does not install. Nothing in the plugin needs them.'],
+  ['The session-start note says the CLI is missing.', 'Run npm install in the project. The note reads the project’s own copy of the CLI, so it needs the devDependency init or add put in package.json.'],
+  ['Claude may start four entry points on its own.', 'Asking in plain words can start /sws:new-site, /sws:retrofit, /sws:review or /sws:fix. /sws:ship never starts unless you type it.'],
+  ['Every skill appears twice.', 'You also ran install. The “Both on one machine” command picks the plugin for Claude Code and keeps every other tool.'],
 ];
 
 const checkModules = [
@@ -236,17 +283,18 @@ const updateVerdicts = [
 ];
 
 const inside = [
-  ['8 policy files', 'MinSec, MinWeb, accessibility, privacy, brand, identity, procurement, escalation. Each dated with a reviewed: field'],
-  ['7 pattern files', 'Decanter 8, components, content, IA, forms, motion, discoverability'],
-  ['31 skills', '19 roles and 12 shared skills. Two frontmatter keys, read natively by nine tools'],
-  ['2 recipes', 'astro-static and next-netlify, with 63 machine-checkable criteria between them'],
-  ['1 fragment', 'The Global Footer, byte-exact, extracted from the upstream component'],
+  [`${policyCount} policy files`, 'MinSec, MinWeb, accessibility, privacy, brand, identity, procurement, escalation. Each dated with a reviewed: field'],
+  [`${patternCount} pattern files`, 'Decanter 8, components, content, IA, forms, motion, discoverability, bolt-ons, SWS conventions'],
+  [`${skillCount} skills`, `${roleCount} roles and ${sharedCount} shared skills. Two frontmatter keys, read natively by nine tools`],
+  [`${checkedRecipes.length} checked recipes`, `${checkedRecipes.join(', ')}, with ${criteriaCount} machine-checkable criteria between them. Plus ${otherRecipeCount} more without criteria yet`],
+  ['2 fragments', 'The Global Footer, byte-exact, and the Identity Bar markup contract, each extracted from upstream and read directly by sws check'],
+  ['1 Claude Code plugin', `Optional. ${entryPoints.length} entry points, ${reviewers.length} read-only reviewers and advisory hooks over the same skills, never a second copy of the knowledge`],
 ];
 ---
 
 <Base
   title="Synthetic Web Team | Stanford Web Services"
-  description="Stanford compliance wired into your coding agent. 31 skills, 8 policy files, a 13-module compliance CLI, and an MCP server. No templates, no design system fork."
+  description={`Stanford compliance wired into your coding agent. ${skillCount} skills, ${policyCount} policy files, a 13-module compliance CLI, an MCP server, and a Claude Code plugin. No templates, no design system fork.`}
 >
   <!-- ===================================================== hero -->
   <div class="relative overflow-hidden border-b border-black-90 bg-black">
@@ -282,9 +330,9 @@ const inside = [
             -->
             <span
               class="rounded-full bg-digital-red px-14 py-4 text-13 font-semibold tracking-wide text-white"
-              >v0.1.0 EARLY</span
+              >v{version} EARLY</span
             >
-            <span class="text-16 text-black-30">MCP server · CLI · 31 skills · Claude Code plugin</span>
+            <span class="text-16 text-black-30">MCP server · CLI · {skillCount} skills · Claude Code plugin</span>
           </p>
           <h1 class="mb-28 max-w-[24ch] text-56 font-bold leading-[1.05] tracking-tight md:text-72">
             Stanford compliance, wired into your agent.
@@ -365,7 +413,7 @@ const inside = [
               <span class="font-mono text-15 font-semibold text-poppy-light" aria-hidden="true">1</span>
               <span class="text-18 text-black-20"
                 ><strong class="text-white">Install into your editor.</strong>{' '}
-                Once per machine. Puts the 31 skills where your tools already
+                Once per machine. Puts the {skillCount} skills where your tools already
                 look and writes nothing about any site, because at this point
                 there is no site. Undo with <code>install --remove</code>. In
                 Claude Code, the <a href="#claude-code" class="text-white underline hover:no-underline">plugin</a>{' '}
@@ -397,6 +445,8 @@ const inside = [
                     Adds the contract, the standards and the record.
                     <strong class="text-white">Touches none of your source</strong>,
                     and a file you edited is reported rather than overwritten.
+                    Want nothing outside <code>.sws/</code>? Add{' '}
+                    <code>--layout contained</code>.
                   </p>
                 </li>
               </ul>
@@ -472,6 +522,22 @@ const inside = [
           <div class="mt-24">
             <CodeCard label="Step 2b · existing project, in its root" tag="ADD" lang="bash" code={addCmd} id="add-cmd" />
           </div>
+          <details class="mt-24 rounded-md border border-black-90 bg-black-90/30 p-24">
+            <summary
+              class="cursor-pointer text-18 font-semibold text-white hover:text-poppy-light hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >Step 2b, keeping everything in <code>.sws/</code></summary
+            >
+            <p class="mt-20 mb-20 text-17 leading-relaxed text-black-20">
+              For teams that keep SWS apart from their own files. The contract
+              becomes <code>.sws/AGENTS.md</code>, a file of its own, and no
+              editor pointer, <code>.mcp.json</code> or <code>package.json</code>{' '}
+              is touched. Nothing reads the contract until you point your own{' '}
+              <code>AGENTS.md</code> at it, and <code>next[]</code> says so. The
+              install record remembers the layout, so a plain <code>add .</code>{' '}
+              updates it in place.
+            </p>
+            <CodeCard label="Contained layout" tag="ADD" lang="bash" code={containedCmd} id="contained-cmd" />
+          </details>
           <div class="mt-24">
             <CodeCard label="No command · nothing written" tag="SAFE" lang="bash" code={noDefault} id="no-default" />
           </div>
@@ -515,7 +581,9 @@ const inside = [
               <div>
                 <p class="mb-12 text-17 text-black-20">
                   <strong class="text-white">Already have a site?</strong> This
-                  one reports and changes nothing.
+                  one reports and changes nothing. With the Claude Code plugin,{' '}
+                  <code>/sws:review</code> does the same with {reviewers.length}{' '}
+                  reviewers.
                 </p>
                 <CodeCard label="Review prompt" tag="PROMPT" lang="text" code={promptReview} id="prompt-review" />
               </div>
@@ -577,6 +645,18 @@ const inside = [
               }
             </tbody>
           </table>
+
+          <h3 class="mt-48 mb-16 text-24 font-bold">Good to know</h3>
+          <dl class="mb-0 grid gap-16">
+            {
+              pluginGoodToKnow.map(([what, why]) => (
+                <div class="border-l-2 border-digital-red pl-20">
+                  <dt class="mb-4 text-17 font-semibold">{what}</dt>
+                  <dd class="mb-0 ml-0 text-17 text-black-80">{why}</dd>
+                </div>
+              ))
+            }
+          </dl>
         </div>
 
         <div class="min-w-0" data-animate data-animate-delay="0.15">
@@ -590,10 +670,20 @@ const inside = [
           <p class="mt-24 mb-0 text-17 leading-relaxed text-black-80">
             Without that last command Claude Code lists every skill twice, once
             bare and once as <code>sws:</code>. It removes only the copies{' '}
-            <code>install</code> wrote and you have not edited, and{' '}
-            <code>--no-claude-plugin</code> switches back. Update with{' '}
-            <code>claude plugin update sws@su-sws</code>; remove with{' '}
-            <code>claude plugin uninstall sws@su-sws</code>.
+            <code>install</code> wrote and you have not edited, keeps writing{' '}
+            <code>~/.agents/skills</code> for every other tool, and is
+            remembered by later runs. <code>--no-claude-plugin</code> switches
+            back, and <code>--dry-run</code> shows what would go first. With{' '}
+            <code>--json</code>, the result's <code>plugin</code> field says
+            whether the plugin was found; the installer reports plugin commands
+            and never runs them.
+          </p>
+          <div class="mt-24">
+            <CodeCard label="Update or remove" tag="PLUGIN" lang="bash" code={pluginUpdate} id="plugin-update" />
+          </div>
+          <p class="mt-24 mb-0 text-17 leading-relaxed text-black-80">
+            The plugin carries the package's version, v{version}, and Claude
+            Code offers an update whenever a release moves it.
           </p>
         </div>
       </div>
@@ -648,7 +738,7 @@ const inside = [
       <div class="mb-48 max-w-[62ch]" data-animate>
         <Eyebrow>Verified, not asserted</Eyebrow>
         <h2 id="verify-h" class="mb-24 text-40 font-bold leading-tight md:text-48">
-          Thirteen check modules. Sixty-three criteria.
+          Thirteen check modules. {criteriaCount} criteria.
         </h2>
         <p class="mb-0 text-19 leading-relaxed text-black-80">
           Every criterion maps to an implemented check, is marked manual, or
