@@ -18,15 +18,15 @@ Early. The plan is complete and reviewed; the implementation is partway through.
 |---|---|
 | Project plan | Done. [`PROJECT-PLAN.md`](PROJECT-PLAN.md) |
 | Scope | **Static sites, content in the repo, no CMS.** [`standards/scope.md`](standards/scope.md) |
-| Standards (L0) | **Complete for v1.** 8 policy files, 7 patterns, prior art, 3 recipes, 4 hosting profiles, the footer fragment, reference versions |
+| Standards (L0) | **Complete for v1.** 8 policy files, 9 patterns, prior art, 3 recipes with acceptance criteria, 4 hosting profiles, the Global Footer and Identity Bar fragments, reference versions |
 | `astro-static` recipe | Written, and **executed end to end** against a real build |
 | `astro-ssr` recipe | Written, extends `astro-static`. **Not executed**, and no SWS Astro project runs SSR, so its hosting half is reasoned rather than copied |
 | `next-ssr` recipe | Written, extends `astro-static`. Renamed from `next-netlify` on 2026-09-03. Not yet executed end to end |
 | Hosting profiles | **New.** `standards/hosting/`: a capability contract plus GitHub Pages, Netlify, and Vercel |
 | Shared skills | **12 of 12 done**, including `sws-github` (provisions a repo and Pages deploy through `gh`), `sws-preflight` (is this machine equipped?) and `sws-code-review` |
 | Role skills | **19 of 19 built.** The 11 former stubs became full roles on 2026-12-03. 31 skills total, all validated |
-| Documentation site | **Working.** [`site/`](site/), built by our own recipe, scores 100/100 with zero failures |
-| `sws` CLI | **Working.** `preflight` reports whether the machine has the tools to build at all. `doctor` and `check` run 13 check modules against 68 criteria. `sws a11y` runs axe and an interactive-state audit — hover and focus measured with a real mouse and a real Tab key — and `sws perf` measures a byte budget, all in real Chromium. `--format brief` prints the report as one line of JSON for an agent working in a loop, `--no-history` leaves the score history alone, and `prior-art find` searches the catalog of existing SWS work. Those three are newer than the published 0.2.7 and reach npm with the next release |
+| Documentation site | **Working.** [`site/`](site/), built by our own recipe, scores 100/100 with zero failures. Covers both install paths, the Claude Code plugin and the contained layout. Its version, counts and plugin parts are read from the repository at build time, so they cannot drift from it. Its version lags a release by one deploy, because the release commit does not trigger one |
+| `sws` CLI | **Working.** `preflight` reports whether the machine has the tools to build at all. `doctor` and `check` run 13 check modules against 73 criteria across the three recipes. `sws a11y` runs axe and an interactive-state audit — hover and focus measured with a real mouse and a real Tab key — and `sws perf` measures a byte budget, all in real Chromium. `--format brief` prints the report as one line of JSON for an agent working in a loop, `--no-history` leaves the score history alone, and `prior-art find` searches the catalog of existing SWS work. All three have been on npm since 0.2.8 |
 | Report delivery | **Working.** PR comment and a persistent "Site health" issue, both updated in place. Score trend, sparkline, HTML artifact, README badge |
 | Install wizard | **Working, agent-first, two-part.** `user` scope installs the skills into your tools once per machine and is removable; project scope merges the contract into `AGENTS.md` and puts the standards and the per-site record under `.sws/`. Non-interactive by default off a TTY, `--json` result with machine-readable next steps, `--answers` input, idempotent re-runs that preserve project state. `install --claude-plugin` steps aside for the Claude Code plugin so no skill is listed twice |
 | Copy-a-prompt install | **Working.** Five prompts on the site — install into your editor, start a new site, add to an existing project, review, update — each carrying an `npx` route and a `git clone` fallback |
@@ -35,9 +35,9 @@ Early. The plan is complete and reviewed; the implementation is partway through.
 | Updates | **Working.** Re-install is the update: project state preserved, local edits reported as conflicts rather than overwritten, stale files reported not deleted, staleness nag in `sws doctor` |
 | Recipe canary | **Deliberately deferred**, 2026-09-01. Not in production, so nobody is exposed to upstream drift yet. Revisit before the first pilot |
 | Standards freshness CI | Planned, and the priority ahead of the canary. Keeps policy, prior art, and sourced facts from going stale |
-| MCP server | **Working.** [`packages/mcp/`](packages/mcp/). 5 tools, 26 resources, verified over the real stdio protocol. In the published 0.2.7, `sws_check` and `sws_scaffold` fail outside this repository; the fix is in this repository and ships with the next release |
+| MCP server | **Working.** [`packages/mcp/`](packages/mcp/). 5 tools, 26 resources, verified over the real stdio protocol, including from a clean install with no repository present. Before 0.2.8, `sws_check` and `sws_scaffold` failed outside this repository |
 
-End to end, verified: `synthetic-web-team` installs, an agent follows the recipe, then `npm run build && sws a11y && sws perf && sws check` reports **100/100 with zero automated failures** — 52 criteria passing, none to fix, 8 unchecked. axe runs in real Chromium against every built route and finds 0 violations at WCAG 2.1 AA; the byte budget passes at 154 KB of 800. **Every one of the 8 unchecked items is genuinely unautomatable** — the manual WCAG checklist, ODA review, subdomain approval, MFA attestation, the DRA question — and each says so with a reason rather than being quietly dropped.
+End to end, verified: `synthetic-web-team` installs, an agent follows the recipe, then `npm run build && sws a11y && sws perf && sws check` reports **100/100 with zero automated failures** — 53 criteria passing, none to fix, 8 unchecked. axe runs in real Chromium against every built route and finds 0 violations at WCAG 2.1 AA; the byte budget passes at 184 KB of 800 on the heaviest route. **Every one of the 8 unchecked items is genuinely unautomatable** — the manual WCAG checklist, ODA review, subdomain approval, MFA attestation, the DRA question — and each says so with a reason rather than being quietly dropped.
 
 **A green axe run is a floor, not a conformance claim.** It covers roughly 30 percent of accessibility issues per ODA guidance, and this project says so in the report itself.
 
@@ -181,11 +181,11 @@ where they apply. The installer reports them and never runs them.
   installer has no dependencies, and the CLI comes from your project.
 - The session-start state needs the project's own dependency. Until `npm
   install` has put `@su-sws/synthetic-web-team` in `node_modules`, the note says
-  the CLI is not installed and how to fix it. It also needs a release with
-  `--format brief`, which 0.2.7 does not have.
-- The MCP tools `sws_check` and `sws_scaffold` work once the fixed MCP package
-  is released (see Status). The entry points call the CLI and the installer
-  directly, so they do not wait on it.
+  the CLI is not installed and how to fix it. A project on 0.2.7 or older
+  gets a note to update instead, because the brief report arrived in 0.2.8.
+- The MCP tools `sws_check` and `sws_scaffold` need the MCP package at 0.2.8
+  or later; earlier releases fail outside this repository. The entry points
+  call the CLI and the installer directly, so they never depended on it.
 - Nothing here blocks. The hooks advise, the reviewers report, and
   `/sws:ship` asks before each outward step: creating a repository, pushing,
   connecting a host, DNS.

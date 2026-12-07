@@ -36,12 +36,21 @@ on:
     branches: [main]
     paths:
       - 'site/**'
-      - 'standards/fragments/**'   # the footer is generated from the contract
+      # The page renders these rather than transcribing them: the footer from
+      # the fragment, connectors from standards/connectors, and the counts,
+      # version and plugin parts in site/src/lib/facts.ts.
+      - 'standards/**'
+      - 'skills/**'
+      - 'adapters/claude/**'
+      - 'package.json'
       - '.github/workflows/static.yml'
   pull_request:
     paths:
       - 'site/**'
-      - 'standards/fragments/**'
+      - 'standards/**'
+      - 'skills/**'
+      - 'adapters/claude/**'
+      - 'package.json'
   workflow_dispatch:
 
 permissions:
