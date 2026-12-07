@@ -31,6 +31,7 @@ Early. The plan is complete and reviewed; the implementation is partway through.
 | Install wizard | **Working, agent-first, two-part.** `user` scope installs the skills into your tools once per machine and is removable; project scope merges the contract into `AGENTS.md` and puts the standards and the per-site record under `.sws/`. Non-interactive by default off a TTY, `--json` result with machine-readable next steps, `--answers` input, idempotent re-runs that preserve project state. `install --claude-plugin` steps aside for the Claude Code plugin so no skill is listed twice |
 | Copy-a-prompt install | **Working.** Five prompts on the site — install into your editor, start a new site, add to an existing project, review, update — each carrying an `npx` route and a `git clone` fallback |
 | Published packages | **On npm.** Two packages, `@su-sws/synthetic-web-team` and `@su-sws/synthetic-web-team-mcp`, released together on every push to `main` and verified by installing the tarballs into a clean project with no repository present |
+| Codex, Cursor, Antigravity and Copilot plugins | **Built, not yet tried in the tools.** The same five entry points and five reviewers, pointing at the Claude Code adapter's steps through a vocabulary per tool, and its hook scripts in each tool's format. In [`adapters/`](adapters/). Design in [`docs/adapters.md`](docs/adapters.md) |
 | Claude Code plugin | **Built.** Optional, for Claude Code only: the same 31 skills plus five entry points, five read-only reviewers, advisory hooks and the MCP server, in [`adapters/claude/`](adapters/claude/). Installs from this repository's default branch. Design in [`docs/claude-harness.md`](docs/claude-harness.md) |
 | Updates | **Working.** Re-install is the update: project state preserved, local edits reported as conflicts rather than overwritten, stale files reported not deleted, staleness nag in `sws doctor` |
 | Recipe canary | **Deliberately deferred**, 2026-09-01. Not in production, so nobody is exposed to upstream drift yet. Revisit before the first pilot |
@@ -125,8 +126,9 @@ claude plugin marketplace add SU-SWS/synthetic-web-team
 claude plugin install sws@su-sws
 ```
 
-It is optional and Claude Code only. Cursor, Codex, Copilot and the rest keep
-using `install` exactly as above, and so can Claude Code.
+It is optional. Codex, Cursor, Antigravity and GitHub Copilot have plugins of
+their own ([below](#codex-cursor-antigravity-and-copilot-plugins)), and every
+tool, Claude Code included, can keep using `install` exactly as above.
 
 **What it adds over the portable install:**
 
@@ -192,6 +194,58 @@ where they apply. The installer reports them and never runs them.
 
 Updates come through Claude Code: `claude plugin update sws@su-sws`, then
 restart. `claude plugin uninstall sws@su-sws` removes it.
+
+### Codex, Cursor, Antigravity and Copilot plugins
+
+The same five jobs and five reviewers, for four more tools. Each plugin is
+this repository, read in place, like the Claude Code one.
+
+```bash
+# Codex CLI and the Codex app (not the IDE extension, which has no plugins)
+codex plugin marketplace add SU-SWS/synthetic-web-team
+codex plugin add sws@su-sws
+
+# GitHub Copilot CLI. In VS Code: "Chat: Install Plugin from Source", then SU-SWS/synthetic-web-team
+copilot plugin marketplace add SU-SWS/synthetic-web-team
+copilot plugin install sws@su-sws
+
+# Antigravity (App, CLI and IDE)
+agy plugin install https://github.com/SU-SWS/synthetic-web-team
+```
+
+In Cursor, type `/add-plugin https://github.com/SU-SWS/synthetic-web-team` in a
+chat, or use Customize, then Install from a GitHub repository.
+
+| | Codex | Cursor | Antigravity | Copilot |
+|---|---|---|---|---|
+| The 31 skills | from `install` | from `install` | in the plugin, as `sws:<skill>` | in the plugin, and from `install` |
+| Entry points | `$sws:new-site`, `$sws:review`, ... | `/sws-new-site`, `/sws-review`, ... | `/sws:new-site`, `/sws:review`, ... | `/sws-new-site` (CLI), `/sws:sws-new-site` (VS Code) |
+| Reviewers | started from a brief; read-only by instruction | five read-only subagents | started from a brief; read-only by instruction | five read-only agents |
+| Hooks | session, build, edit | session, build, edit | session only | session, build, edit |
+
+- **Why Codex and Cursor leave the skills to `install`.** Both already read
+  `~/.agents/skills/`, so a plugin carrying the skills would list each one
+  twice. Antigravity reads `~/.gemini/` rather than `~/.agents/skills/` at user
+  level, so its plugin carries them. The entry points read the plugin's own
+  copy either way, so they work before `install` has run.
+- **Reviewers.** Codex plugins cannot ship subagents, and Antigravity's
+  built-in ones are not limited to reading, so in those two tools the review
+  starts each reviewer from a written brief that says to change nothing. In
+  Cursor and Copilot the reviewers are read-only by configuration.
+- **Hooks** are the Claude Code adapter's own scripts, in each tool's format.
+  They add a note and nothing else, and `SWS_HARNESS_HOOKS=off` silences them.
+  Antigravity's after-a-tool hook cannot add a note, so it has only the session
+  one. Codex asks you to review plugin hooks in `/hooks` before they run.
+- **No MCP server.** `add .` already writes it into each project's own MCP
+  config for these tools, and a plugin copy would be a second server.
+- **Not yet tried in the tools themselves.** These four were written on
+  7 December 2026 against each tool's documentation and checked by
+  `scripts/validate-adapters.mjs`, which runs the hooks with each tool's input.
+  None has been installed and run in the real tool yet. Expect rough edges and
+  [report them](https://github.com/SU-SWS/synthetic-web-team/issues).
+
+Updates come through each tool's own plugin command. Design and the known
+gaps in [`docs/adapters.md`](docs/adapters.md).
 
 ### Or drive the installer yourself
 
@@ -324,6 +378,7 @@ node packages/cli/bin/sws.mjs doctor --standards standards
 | [`packages/mcp/`](packages/mcp/) | `@su-sws/synthetic-web-team-mcp`. The same standards as MCP tools and resources, for agents that prefer calling a tool to shelling out |
 | [`.claude-plugin/`](.claude-plugin/) | The Claude Code plugin and marketplace manifests. The plugin's root is this repository's root |
 | [`adapters/claude/`](adapters/claude/) | The Claude Code adapter: entry-point skills, read-only reviewer agents, advisory hooks and eval cases. It holds no knowledge of its own and points at `skills/`, `standards/` and the CLI. See [`docs/claude-harness.md`](docs/claude-harness.md) |
+| [`adapters/codex/`](adapters/codex/), [`cursor/`](adapters/cursor/), [`antigravity/`](adapters/antigravity/), [`copilot/`](adapters/copilot/) | The other four adapters: a vocabulary, five entry points that point at the Claude Code adapter's steps, and reviewers and hook wiring where the tool has them. Their manifests are `.codex-plugin/`, `.cursor-plugin/`, `.antigravity-plugin/` and `.plugin/`, plus `.agents/plugins/marketplace.json` for Codex and a root `hooks.json` for Antigravity, which reads hooks only there. See [`docs/adapters.md`](docs/adapters.md) |
 
 **Two published packages, not four.** `@su-sws/synthetic-web-team` ships the content, the CLI
 and the wizard together — one version number, so the CLI always knows which
@@ -333,8 +388,8 @@ download an MCP SDK to run `sws check`. `packages/cli` and
 `@su-sws/synthetic-web-team`, which is why there is no staging script and no empty-looking
 package directory.
 
-The Claude Code plugin is a third way in, not a third package. Claude Code
-installs it from this repository with git, and neither npm tarball contains it.
+The plugins are a third way in, not a third package. Each tool installs its
+plugin from this repository with git, and neither npm tarball contains one.
 
 ## Five decisions that surprise people
 

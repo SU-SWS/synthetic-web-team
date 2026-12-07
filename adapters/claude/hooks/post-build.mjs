@@ -1,12 +1,13 @@
 // PostToolUse on Bash, after a build command: what `sws doctor` makes of the
 // build that just finished, and the step it lists next.
 //
-// A nudge toward the check, never a reason to stop. PostToolUse does not fire
-// for a failed command, so this follows a command that exited 0.
+// A nudge toward the check, never a reason to stop. Claude Code's PostToolUse
+// does not fire for a failed command; other runners' does, with the exit code
+// in the output, and a failed build gets nothing from this.
 
 import { resolve } from 'node:path';
 import {
-  main, sessionDir, findProject, runBrief, cliHint, firstTime,
+  main, sessionDir, findProject, runBrief, cliHint, firstTime, exitCode,
   clean, list, strings, num, scoreText, unknownText, nextText,
 } from './lib.mjs';
 
@@ -55,6 +56,8 @@ main('PostToolUse', (input) => {
   // A background build has not finished, and an interrupted one did not.
   if (input.tool_input.run_in_background === true) return null;
   if (input.tool_response?.interrupted === true || input.tool_response?.backgroundTaskId) return null;
+  const code = exitCode(input);
+  if (code !== null && code !== 0) return null;
 
   const cwd = sessionDir(input);
   const dir = buildDir(command, cwd);

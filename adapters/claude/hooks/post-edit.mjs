@@ -61,8 +61,19 @@ function findFragments(root) {
   return null;
 }
 
+// The file an edit touched. Claude Code says file_path or notebook_path, other
+// runners path or target_file, and Codex's apply_patch names it in the patch.
+function editedFile(toolInput) {
+  const named = ['file_path', 'notebook_path', 'path', 'target_file', 'filePath']
+    .map((k) => toolInput?.[k]).find((v) => typeof v === 'string' && v !== '');
+  if (named) return named;
+  const patch = typeof toolInput?.command === 'string' ? toolInput.command : toolInput?.input;
+  if (typeof patch !== 'string') return null;
+  return /^\*\*\* (?:Add|Update) File: (.+)$/m.exec(patch.slice(0, 262144))?.[1]?.trim() || null;
+}
+
 main('PostToolUse', (input) => {
-  const raw = input?.tool_input?.file_path ?? input?.tool_input?.notebook_path;
+  const raw = editedFile(input?.tool_input);
   if (typeof raw !== 'string' || raw === '') return null;
   const cwd = sessionDir(input);
   const file = resolve(cwd, raw);
