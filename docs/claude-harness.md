@@ -210,8 +210,8 @@ exists, which is true only in a checkout after `npm install`.
 
 Never a bare `npx sws` before `npm install`: unscoped `sws` on the registry is
 an unrelated package. The adapter prefers the CLI to the MCP tools, because the
-MCP tool names change with the project and two of the published tools need the
-next release.
+MCP tool names change with the project and, before 0.2.8, two of the published
+tools failed outside this repository.
 
 ## Developing against a checkout
 
