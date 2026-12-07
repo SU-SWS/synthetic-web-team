@@ -1,0 +1,7 @@
+{
+  "sws-session-note": {
+    "SessionStart": [
+      { "type": "command", "command": "node ./adapters/claude/hooks/session-start.mjs --dialect=antigravity", "timeout": 8 }
+    ]
+  }
+}

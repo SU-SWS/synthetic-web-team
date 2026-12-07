@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      { "command": "node ./adapters/claude/hooks/session-start.mjs --dialect=cursor", "timeout": 8 }
+    ],
+    "postToolUse": [
+      { "matcher": "Shell", "command": "node ./adapters/claude/hooks/post-build.mjs --dialect=cursor", "timeout": 10 },
+      { "matcher": "Write|Edit|StrReplace|MultiEdit", "command": "node ./adapters/claude/hooks/post-edit.mjs --dialect=cursor", "timeout": 5 }
+    ]
+  }
+}

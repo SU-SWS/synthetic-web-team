@@ -215,6 +215,8 @@ Everything beyond that is per-tool. Subagent frontmatter vocabularies, hook even
 
 **Qualified on 2 December 2026.** Still not translated: the Claude Code adapter is written by hand in that one tool's native form, and the portable skills keep their two frontmatter keys. What changed is that we now ship one tool's native subagents and hooks, under `adapters/claude/`, beside the core rather than in it. Codex and Gemini adapters, if they come, go beside it under the same rule.
 
+**Qualified on 7 December 2026.** Codex, Cursor, Antigravity and GitHub Copilot adapters now go beside it. Gemini CLI was dropped in favour of Antigravity, its successor. None translates the Claude Code steps into its own format: each carries a vocabulary saying what the Claude Code terms mean in that tool, and thin native entry points that tell the model to carry out the Claude Code step file through it. The sequencing is still written once. Design in `docs/adapters.md`.
+
 ---
 
 ## 4. Architecture

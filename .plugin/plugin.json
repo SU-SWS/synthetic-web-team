@@ -1,0 +1,13 @@
+{
+  "name": "sws",
+  "version": "0.2.11",
+  "description": "Stanford Web Services for GitHub Copilot: the SWS skills, entry points for starting, retrofitting, reviewing, fixing and shipping a Stanford site, five read-only reviewers, and advisory hooks that never block.",
+  "author": { "name": "Stanford Web Services" },
+  "homepage": "https://su-sws.github.io/synthetic-web-team/",
+  "repository": "https://github.com/SU-SWS/synthetic-web-team",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["stanford", "accessibility", "decanter", "websites"],
+  "skills": ["./adapters/copilot/skills"],
+  "agents": ["./adapters/copilot/agents"],
+  "hooks": "./adapters/copilot/hooks/hooks.json"
+}

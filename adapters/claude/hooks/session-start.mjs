@@ -7,7 +7,7 @@
 
 import { dirname, join } from 'node:path';
 import {
-  main, sessionDir, findProject, findContract, runBrief, cliHint, forget,
+  main, sessionDir, findProject, findContract, runBrief, cliHint, forget, DIALECT,
   clean, list, strings, num, scoreText, unknownText, nextText,
 } from './lib.mjs';
 
@@ -15,7 +15,16 @@ import {
 const CLI_TIMEOUT_MS = 4000;
 const DEADLINE_MS = 6500;
 
-const ENTRY_POINTS = 'Entry points: /sws:new-site, /sws:retrofit, /sws:review, /sws:fix, /sws:ship.';
+// The same five jobs, by the name each tool gives them.
+const JOBS = ['new-site', 'retrofit', 'review', 'fix', 'ship'];
+const ENTRY_NAME = {
+  claude: (j) => `/sws:${j}`,
+  codex: (j) => `$sws:${j}`,
+  cursor: (j) => `/sws-${j}`,
+  antigravity: (j) => `/sws:${j}`,
+  copilot: (j) => `/sws-${j}`,
+};
+const ENTRY_POINTS = `Entry points: ${JOBS.map(ENTRY_NAME[DIALECT] ?? ENTRY_NAME.claude).join(', ')}.`;
 
 function contractLine(root) {
   const file = findContract(root);

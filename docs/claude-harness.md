@@ -7,9 +7,11 @@ portable core: the 31 skills in `skills/`, the contract in `AGENTS.md`,
 install it lose nothing. People who do get entry points, reviewers and advisory
 hooks that are wired the way Claude Code expects.
 
-Codex and Gemini adapters are expected later, as siblings under `adapters/`.
-This page is written for whoever builds them as much as for whoever maintains
-this one.
+*7 December 2026.* Codex, Cursor, Antigravity and GitHub Copilot adapters now
+sit beside it under `adapters/`. They carry out this adapter's entry-point and
+reviewer steps through a vocabulary per tool, and run its hook scripts with
+`--dialect=<tool>`, so an edit here reaches all five. See
+[`adapters.md`](adapters.md).
 
 ## Layout
 
@@ -143,6 +145,10 @@ next model request, detached from the tool call it is about.
 
 `SWS_HARNESS_HOOKS=off` (or `0`, `false`, `no`) in the person's shell silences
 every hook. There is no plugin setting for it yet.
+
+The same three scripts serve the other four adapters. `--dialect=<tool>` on
+their command line selects that tool's stdin field names and output shape; no
+flag is Claude Code. See [`adapters.md`](adapters.md#hooks-one-set-of-scripts-five-dialects).
 
 Known gaps: the build filters match Bash only, so the build note does not fire
 under PowerShell; a build that selects its directory with a flag

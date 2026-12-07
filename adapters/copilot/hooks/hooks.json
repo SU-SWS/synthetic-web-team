@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "type": "command",
+        "bash": "node \"${PLUGIN_ROOT}/adapters/claude/hooks/session-start.mjs\" --dialect=copilot",
+        "powershell": "node \"$env:PLUGIN_ROOT/adapters/claude/hooks/session-start.mjs\" --dialect=copilot",
+        "timeoutSec": 8
+      }
+    ],
+    "postToolUse": [
+      {
+        "type": "command",
+        "bash": "node \"${PLUGIN_ROOT}/adapters/claude/hooks/post-build.mjs\" --dialect=copilot",
+        "powershell": "node \"$env:PLUGIN_ROOT/adapters/claude/hooks/post-build.mjs\" --dialect=copilot",
+        "timeoutSec": 10
+      },
+      {
+        "type": "command",
+        "bash": "node \"${PLUGIN_ROOT}/adapters/claude/hooks/post-edit.mjs\" --dialect=copilot",
+        "powershell": "node \"$env:PLUGIN_ROOT/adapters/claude/hooks/post-edit.mjs\" --dialect=copilot",
+        "timeoutSec": 5
+      }
+    ]
+  }
+}
