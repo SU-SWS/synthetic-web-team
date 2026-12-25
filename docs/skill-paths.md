@@ -92,6 +92,16 @@ takes its skills from the plugin, the copies `install` wrote to
 `~/.claude/skills/` at user level is still not established, so the result of
 `--claude-plugin` says so in a note rather than guessing.
 
+*7 December 2026, from the tools' documentation and source, not yet tested on
+a machine.* VS Code's default Copilot harness does not read `~/.claude/skills/`
+(only its deprecated Local harness and its Claude harness do), and the Copilot
+CLI stopped reading skills from `~/.claude/` in 1.0.36; it reads
+`~/.copilot/skills/` and `~/.agents/skills/`. Antigravity reads `.agents/skills/`
+in a project but, at user level, `~/.gemini/config/skills/` and
+`~/.gemini/skills/`, not `~/.agents/skills/`. So the user-level copies `install`
+writes do not reach Antigravity. Its plugin carries the skills for that reason;
+see [`adapters.md`](adapters.md#why-codex-and-cursor-leave-the-skills-to-install).
+
 ### In a consumer project
 
 **No skills at all.** They are identical in every repository, so copying them

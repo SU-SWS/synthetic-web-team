@@ -1,0 +1,8 @@
+{
+  "name": "su-sws",
+  "owner": { "name": "Stanford Web Services" },
+  "metadata": { "description": "Stanford Web Services plugins for Cursor." },
+  "plugins": [
+    { "name": "sws", "source": "./" }
+  ]
+}

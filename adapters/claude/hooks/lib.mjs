@@ -8,10 +8,11 @@
 //     and a child's exit code is never forwarded. Exit 2 from a PostToolUse
 //     hook reaches the model as a blocking error, and the sws CLI exits 2 on a
 //     usage error.
-//   - STDOUT IS EMPTY, OR EXACTLY ONE JSON OBJECT whose only key is
-//     hookSpecificOutput { hookEventName, additionalContext }. Anything else a
-//     SessionStart hook prints becomes model context as is, and other keys can
-//     stop the run. A child process never inherits stdout.
+//   - STDOUT IS EMPTY, OR EXACTLY ONE JSON OBJECT in the caller's dialect,
+//     holding the context and nothing else: for Claude Code, hookSpecificOutput
+//     { hookEventName, additionalContext }. Anything else a SessionStart hook
+//     prints becomes model context as is, and other keys can stop the run. A
+//     child process never inherits stdout.
 //   - FINISH WELL INSIDE THE HANDLER "timeout" in hooks.json. The session waits
 //     for a SessionStart hook.
 //
@@ -45,10 +46,77 @@ const STDIN_WAIT_MS = 1500;
 
 const WALK_MAX = 64;
 
+// --- dialects -----------------------------------------------------------------
+//
+// The other adapters run these same scripts, each from its own tool's hook
+// runner, named by `--dialect=<tool>` on the command line. No flag is Claude
+// Code. A dialect decides where stdin puts the session's directory, its id and
+// the tool call, and the one output shape that runner reads. A field a runner
+// does not send is simply not found, and the script says nothing.
+export const DIALECTS = ['claude', 'codex', 'cursor', 'antigravity', 'copilot'];
+const dialectArg = process.argv.slice(2).find((a) => a.startsWith('--dialect='));
+export const DIALECT = dialectArg ? dialectArg.slice('--dialect='.length) : 'claude';
+
+const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const firstText = (...vs) => vs.flat().find((v) => typeof v === 'string' && v !== '');
+// Some runners send a tool's input or output as a JSON string.
+const unwrap = (v) => {
+  if (typeof v !== 'string') return v;
+  try { const p = JSON.parse(v); return isObj(p) ? p : v; } catch { return v; }
+};
+
+// Every runner's stdin, in the field names the scripts read: cwd, session_id,
+// source, tool_name, tool_input { command, file_path, ... }, tool_response.
+function normalize(raw) {
+  const call = isObj(raw.toolCall) ? raw.toolCall : {};
+  const input = {
+    ...raw,
+    cwd: firstText(raw.cwd, raw.workspace_roots ?? [], raw.workspacePaths ?? []),
+    session_id: firstText(raw.session_id, raw.conversation_id, raw.conversationId, raw.sessionId),
+    tool_name: firstText(raw.tool_name, raw.toolName, call.name),
+    tool_input: unwrap(raw.tool_input ?? raw.toolArgs ?? call.args),
+    tool_response: unwrap(raw.tool_response ?? raw.tool_output ?? raw.tool_result ?? raw.toolResult),
+  };
+  if (!isObj(input.tool_input)) input.tool_input = {};
+  const cmd = input.tool_input.command;
+  // ['bash', '-lc', 'npm run build'] is the command in its last element.
+  if (Array.isArray(cmd)) {
+    const words = cmd.filter((w) => typeof w === 'string');
+    const shell = /^(?:.*\/)?(?:ba|z|da)?sh$/.test(words[0] ?? '') && /^-\w*c$/.test(words[1] ?? '');
+    input.tool_input = { ...input.tool_input, command: shell ? words.slice(2).join(' ') : words.join(' ') };
+  }
+  return input;
+}
+
+// The exit code a runner reported for a shell command, or null when it sent
+// none. Claude Code fires PostToolUse only on success; other runners fire it
+// for a failed command too, and say so in the output they pass on.
+export function exitCode(input) {
+  const r = input?.tool_response;
+  const asNumber = (v) => (Number.isInteger(v) ? v : typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : null);
+  if (isObj(r)) {
+    for (const v of [r.exitCode, r.exit_code, r.metadata?.exit_code, r.metadata?.exitCode]) {
+      if (asNumber(v) !== null) return asNumber(v);
+    }
+    // Copilot reports a result type, not a number.
+    const type = r.resultType ?? r.result_type;
+    if (type === 'success') return 0;
+    if (typeof type === 'string' && type !== '') return 1;
+    if (typeof r.output === 'string') return exitCode({ tool_response: r.output });
+    return null;
+  }
+  if (typeof r !== 'string') return null;
+  const m = /(?:^|\n)\s*(?:Process exited with code|Exit code:?)\s*(-?\d+)/i.exec(r.slice(0, 4096));
+  return m ? Number(m[1]) : null;
+}
+
 // --- off switch ---------------------------------------------------------------
 
 // SWS_HARNESS_HOOKS=off in the person's shell silences every hook.
+// A dialect this file does not know is off too: printing one runner's shape to
+// another is the stray output the promises above rule out.
 export function off() {
+  if (!DIALECTS.includes(DIALECT)) return true;
   const v = String(process.env.SWS_HARNESS_HOOKS ?? '').trim().toLowerCase();
   return v === 'off' || v === '0' || v === 'false' || v === 'no';
 }
@@ -66,7 +134,7 @@ function salvage(text) {
     try { return JSON.parse(m[1]); } catch { return undefined; }
   };
   const out = { tool_input: {} };
-  for (const key of ['session_id', 'cwd', 'hook_event_name', 'source', 'tool_name']) {
+  for (const key of ['session_id', 'conversation_id', 'conversationId', 'cwd', 'hook_event_name', 'source', 'tool_name']) {
     const v = field(key);
     if (v !== undefined) out[key] = v;
   }
@@ -81,11 +149,11 @@ function parseInput(text, complete) {
   if (complete) {
     try {
       const v = JSON.parse(text);
-      if (v && typeof v === 'object' && !Array.isArray(v)) return v;
-      return {};
+      if (v && typeof v === 'object' && !Array.isArray(v)) return normalize(v);
+      return normalize({});
     } catch { /* fall through to the head of it */ }
   }
-  return salvage(text);
+  return normalize(salvage(text));
 }
 
 // Resolves to an object, always. Empty, missing, oversized or unparseable
@@ -355,10 +423,21 @@ function cap(text) {
   return `${line > CONTEXT_MAX / 2 ? cut.slice(0, line) : cut}\n(shortened)`;
 }
 
+// The context, in the one shape the caller's runner reads. Antigravity wants an
+// object on stdout every time, so silence there is {}.
+function shape(event, text) {
+  if (DIALECT === 'cursor') return text ? { additional_context: text } : null;
+  if (DIALECT === 'copilot') return text ? { additionalContext: text } : null;
+  if (DIALECT === 'antigravity') return text ? { injectSteps: [{ systemMessage: { systemMessage: text } }] } : {};
+  return text ? { hookSpecificOutput: { hookEventName: event, additionalContext: text } } : null;
+}
+
 // The only thing a hook prints, at most once, and then it is over.
 function emit(event, text) {
-  if (typeof text !== 'string' || text.trim() === '') { process.exit(0); return; }
-  const out = JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: cap(text.trim()) } });
+  const said = typeof text === 'string' && text.trim() !== '' && !off() ? cap(text.trim()) : '';
+  const value = shape(event, said);
+  if (!value) { process.exit(0); return; }
+  const out = JSON.stringify(value);
   try {
     process.stdout.on('error', quiet);
     process.stdout.write(out, quiet);

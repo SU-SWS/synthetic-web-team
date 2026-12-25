@@ -173,6 +173,14 @@ jobs:
       - name: The Claude Code plugin is wiring, not knowledge
         run: node scripts/validate-plugin.mjs
 
+      # The Codex, Cursor, Antigravity and Copilot adapters point at the Claude
+      # adapter's steps and run its hook scripts in their own dialects. This
+      # asserts their manifests and versions, that every Claude Code term in
+      # the shared steps has a translation in each tool's vocabulary, that the
+      # reviewers are read-only, and runs the hooks in every dialect.
+      - name: The other tools' plugins are wiring, not knowledge
+        run: node scripts/validate-adapters.mjs
+
       # Packing is the only way to learn that a `files` list is wrong or that
       # @su-sws/standards' prepack stopped staging content -- and both fail
       # silently right up until someone publishes. So pack for real, then assert

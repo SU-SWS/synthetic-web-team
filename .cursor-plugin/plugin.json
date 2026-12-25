@@ -1,0 +1,14 @@
+{
+  "name": "sws",
+  "displayName": "Stanford Web Services",
+  "version": "0.2.11",
+  "description": "Stanford Web Services for Cursor: entry points for starting, retrofitting, reviewing, fixing and shipping a Stanford site, five read-only reviewers, and advisory hooks that never block. The 31 SWS skills come from the portable install.",
+  "author": { "name": "Stanford Web Services" },
+  "homepage": "https://su-sws.github.io/synthetic-web-team/",
+  "repository": "https://github.com/SU-SWS/synthetic-web-team",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["stanford", "accessibility", "decanter", "websites"],
+  "skills": "./adapters/cursor/skills",
+  "agents": "./adapters/cursor/agents",
+  "hooks": "./adapters/cursor/hooks/hooks.json"
+}

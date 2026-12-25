@@ -172,10 +172,10 @@ jobs:
           V="${{ steps.version.outputs.version }}"
           git config user.name  'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
-          # .claude-plugin/plugin.json carries the version too. Left out, the
-          # tag points at a manifest that still says the old one, and Claude
-          # Code keeps every plugin user on the copy they already have.
-          git add package.json package-lock.json packages/*/package.json .claude-plugin/plugin.json
+          # Every plugin manifest carries the version too. Left out, the tag
+          # points at a manifest that still says the old one, and the tool
+          # keeps every plugin user on the copy they already have.
+          git add package.json package-lock.json packages/*/package.json .claude-plugin/plugin.json .codex-plugin/plugin.json .cursor-plugin/plugin.json .antigravity-plugin/plugin.json .plugin/plugin.json
           git commit -m "chore: release v$V [skip release]"
           git tag -a "v$V" -m "v$V"
           # A non-fast-forward here means main moved while this ran, and the

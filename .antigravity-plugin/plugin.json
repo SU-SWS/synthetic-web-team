@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "sws",
+  "displayName": "Stanford Web Services",
+  "version": "0.2.11",
+  "description": "The 31 SWS skills, entry points for starting, reviewing, fixing and shipping a Stanford site, and an advisory session note.",
+  "skills": ["./adapters/antigravity/skills"],
+  "author": { "name": "Stanford Web Services", "url": "https://su-sws.github.io/synthetic-web-team/" },
+  "homepage": "https://su-sws.github.io/synthetic-web-team/",
+  "repository": "https://github.com/SU-SWS/synthetic-web-team",
+  "license": "GPL-3.0-or-later",
+  "keywords": ["stanford", "accessibility", "decanter", "websites"],
+  "suggestedPrompts": [
+    "Start a new Stanford site in this folder",
+    "Review this Stanford site without changing anything",
+    "Work through the failing SWS checks"
+  ]
+}

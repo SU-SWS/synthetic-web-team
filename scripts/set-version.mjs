@@ -41,7 +41,15 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const ROOT_PKG = 'package.json';
 const PUBLISHED = [ROOT_PKG, 'packages/mcp/package.json'];
 const PRIVATE = ['packages/cli/package.json', 'packages/wizard/package.json'];
-const PLUGIN_MANIFEST = '.claude-plugin/plugin.json';
+// Every tool's plugin manifest carries the package version. Claude Code,
+// Codex and Antigravity each offer an update only when it changes.
+const PLUGIN_MANIFESTS = [
+  '.claude-plugin/plugin.json',
+  '.codex-plugin/plugin.json',
+  '.cursor-plugin/plugin.json',
+  '.antigravity-plugin/plugin.json',
+  '.plugin/plugin.json',
+];
 
 const args = process.argv.slice(2);
 const dryRun = args.includes('--dry-run');
@@ -108,10 +116,10 @@ for (const rel of [...PUBLISHED, ...PRIVATE]) {
   if (!dryRun) writeFileSync(join(ROOT, rel), `${JSON.stringify(pkg, null, 2)}\n`);
 }
 
-// The plugin manifest. Not a package, so no dependency ranges, and it is not
-// rewritten through JSON.stringify: its compact one-line entries are kept, and
-// the result is parsed back to prove only the version changed.
-if (existsSync(join(ROOT, PLUGIN_MANIFEST))) {
+// The plugin manifests. Not packages, so no dependency ranges, and they are
+// not rewritten through JSON.stringify: their compact one-line entries are
+// kept, and the result is parsed back to prove only the version changed.
+for (const PLUGIN_MANIFEST of PLUGIN_MANIFESTS.filter((rel) => existsSync(join(ROOT, rel)))) {
   const raw = readFileSync(join(ROOT, PLUGIN_MANIFEST), 'utf8');
   const manifest = JSON.parse(raw);
   const before = manifest.version;

@@ -549,7 +549,10 @@ const BUDGETS = [
   [/^adapters\/claude\/agents\/[^/]+\.md$/, 8500, 'an agent'],
   [/^adapters\/claude\/skills\/[^/]+\/SKILL\.md$/, 7500, 'an entry skill'],
   [/^adapters\/claude\/hooks\/hooks\.json$/, 2500, 'hooks.json'],
-  [/^adapters\/claude\/hooks\/lib\.mjs$/, 17500, 'the shared hook library'],
+  // Raised from 17500 on 7 December 2026, on purpose: the library gained the
+  // dialects that let the Codex, Cursor, Antigravity and Copilot adapters run
+  // these same scripts. Field names and output shapes only; no knowledge.
+  [/^adapters\/claude\/hooks\/lib\.mjs$/, 21500, 'the shared hook library'],
   [/^adapters\/claude\/hooks\/[^/]+\.mjs$/, 6000, 'a hook script'],
 ];
 const DESCRIPTION_MAX = { agent: 450, skill: 600 };

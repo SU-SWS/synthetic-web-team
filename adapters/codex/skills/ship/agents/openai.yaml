@@ -1,0 +1,4 @@
+# Only the person starts this job, as $sws:ship. Codex reads this file;
+# the SKILL.md beside it keeps to name and description.
+policy:
+  allow_implicit_invocation: false
